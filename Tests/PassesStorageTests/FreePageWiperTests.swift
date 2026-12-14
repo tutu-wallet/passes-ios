@@ -246,16 +246,18 @@ extension SecureDeleteTests {
                     Issue.record("open \(attempt) failed")
                     return
                 }
+                if attempt == 0 { #expect(repo.wiper.hasStarted, "the first open has a wipe to do") }
                 try await Task.sleep(nanoseconds: UInt64(attempt % 4) * 4_000_000)
                 repo.close()
             }
             let last = try #require(GrdbPassRepository.open(at: url).valueIfSuccess)
+            // On a slow machine the cycles may have finished the wipe, and then nothing starts.
             waitForWiper(last.wiper)
-            #expect(last.wiper.hasStarted)
             last.close()
             let queue = try GrdbDatabaseFactory.open(at: url)
             #expect(try await wipeRecorded(queue))
             #expect(try !fileHoldsMark(url))
+            #expect(try await !tableNames(queue).contains(Schema.Tables.freePageWipe))
         }
     }
 }
