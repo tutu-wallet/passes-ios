@@ -1,7 +1,7 @@
 import PassesCore
 
-/// The kernel's words for `status`, for a host that shows no `PassFront` badge to draw whole.
-/// `locale` is the user's, never a pass's; only English exists so far.
+/// The kernel's words for `status`, drawn whole by a host that shows no `PassFront` badge.
+/// `locale` is the user's, never one a pass supplies; only English exists so far.
 public func signatureStatusWords(_ status: SignatureStatus, locale: PassLocale) -> String {
     signatureWords(for: locale).of(status)
 }
