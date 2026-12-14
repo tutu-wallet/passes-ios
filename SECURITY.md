@@ -47,6 +47,44 @@ Implementations of the public protocols in this package MUST uphold:
 - **Confirmation gating.** Outbound URL / phone / email actions parsed out
   of a pass require explicit user confirmation before launch.
 
+## What a host must do
+
+The kernel draws what it is asked to; these obligations stay with the host, because the
+kernel cannot see what a host draws around it. The reasoning is in the passes-android
+[scannable card threat model](https://github.com/tutu-wallet/passes-android/blob/e5248a9/docs/SCANNABLE_CARD_THREAT_MODEL.md)
+(C1, C2, Threat 4, and the signature status concession). What follows summarises it; the
+bounds set there apply in full.
+
+- **Where no signature badge shows, state the status in the kernel's words.** A host
+  whose detail or import screen shows a pass without the `PassFront` badge draws the string
+  `signatureStatusWords(_:locale:)` returns, whole and as one string, and maps no status to
+  words of its own. It passes the pass's own stored status (on an import screen, the one
+  parsed from the file) and the user's locale, never a locale the pass supplies or one that
+  varies with the status. The function returns text and draws nothing, so drawing it is the
+  host's. Further bounds:
+  - The words may sit in a collapsed Details section only where the screen draws `PassFront`
+    with its badge off. A screen with a face of its own shows them in view at every status;
+    on an import screen they show without any interaction.
+  - They are drawn whole and unjoined, beside no tick, shield, seal or other mark of approval,
+    and never appear in a list.
+  - Nothing else on the screen varies with status, and no pass is routed by status to a path
+    that states none.
+- **Show the pass type yourself.** The code panel carries no "Created by you" caption. The
+  host shows its own "Pass type" row on a detail or scan screen, keeps the class distinction in
+  its list, and reaches any other showing of the code only through the detail screen. It opens
+  that screen only from the list or straight after creation or import, never from a deep link,
+  shortcut or widget. `ScannableCardView` and `ScannableCardScreen` with `.hostedTypeRow` show
+  no caption either, so the same applies beside them.
+- **Where a code shows, draw no payload text of your own.** `ScannableCodePanel` and
+  `ScannableCardScreen` read the payload back verbatim, inside bidi isolates. A host that
+  shows a code draws no payload text beside it, even with `showReadback` off. This includes the
+  confirmation that shows a code decoded from an image. The two exceptions are the edit form
+  and the kernel's `BarcodeCreateConfirmSheet`, which isolates what it shows.
+- **Give the code panel a bounded width and no height bound, in a vertical scroll.** A height
+  bound cuts the readback, and a tighter one shrinks the code.
+- **Known residual: `PassFront` does not clip its content to its shape.** Marks stacked in a
+  pass field can be drawn over a host's row beside it. The host clips `PassFront` to its shape.
+
 ## Reporting a vulnerability
 
 Open a private security advisory via GitHub's "Report a vulnerability"

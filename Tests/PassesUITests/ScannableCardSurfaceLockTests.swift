@@ -53,6 +53,14 @@ struct ScannableCardSurfaceLockTests {
         _ = lockedInit
     }
 
+    @Test func codePanelExposesExactlyTwoPublicInitialiserParameters() {
+        // (card, showReadback): no margin, label or colour. The exact-arity reference fails to
+        // compile if any parameter is added, even a defaulted one.
+        let lockedInit: (ScannableCard, Bool) -> ScannableCodePanel =
+            ScannableCodePanel.init(card:showReadback:)
+        _ = lockedInit
+    }
+
     @Test func trustCaptionPlacementDefaultsToDocked() {
         guard let card = Self.fixture() else {
             Issue.record("validator should accept fixture input")
