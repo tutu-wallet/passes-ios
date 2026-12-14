@@ -348,8 +348,9 @@ struct TopLevelKeyOrderTests {
     @Test func manyKeyManifestNamesTheFirstKey() {
         let wrong = String(repeating: "0", count: 40)
         let json = "{" + Self.object("\"\(wrong)\"") + "}"
-        let result = verifyManifest([(name: manifestFileName, bytes: Array(json.utf8))])
-        #expect(result == .failed(.missingEntry(entryName: "k0")))
+        let files = Self.decoded.map { (name: $0, bytes: [UInt8]()) }
+        let result = verifyManifest(files + [(name: manifestFileName, bytes: Array(json.utf8))])
+        #expect(result == .failed(.hashMismatch(entryName: "k0")))
     }
 
     @Test func manyKeyPassJsonNamesTheUnknownStyle() {
