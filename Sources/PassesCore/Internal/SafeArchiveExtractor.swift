@@ -9,39 +9,8 @@ internal enum ExtractResult {
     case failure(reason: MalformedReason)
 }
 
-/// The single hardened ZIP-extraction entry point shared by PassesCore. Every guard the threat
-/// model lists for untrusted PKPASS input is centralized here:
-///
-///  - **Magic-byte preflight.** The first 4 bytes must be a local-file-header (`PK\x03\x04`) or
-///    an end-of-central-directory (`PK\x05\x06`, a legitimate empty archive) signature.
-///    Anything else - raw garbage, 0-byte input - is rejected before any parsing.
-///  - **Archive size** (compressed). Checked up front against the declared size
-///    (`bytes.count` or `sizeHintBytes`). Because the iOS `ZipReader` works on a fully
-///    in-memory `[UInt8]`, the materialized size is the authoritative compressed length; a
-///    hostile `sizeHintBytes` cannot under-report past the materialization step.
-///  - **Entry count.** `maxEntries` caps the number of file entries surfaced. Directory entries
-///    are skipped before the count.
-///  - **Per-entry decompressed size.** `maxEntryBytes` caps each entry; the zip-bomb guard. The
-///    `ZipReader` rejects an over-cap entry before inflating it.
-///  - **Whole-archive decompressed size.** `maxInflatedBytes` caps the sum across entries,
-///    directory payloads included, so many entries under the per-entry cap cannot add up to a
-///    memory-exhausting total. Charged on each entry's declared size before it is inflated.
-///  - **Path traversal (zip-slip).** `pathTraversalReason` rejects entry names with `..`/`.`
-///    segments, leading `/`, backslashes, Windows drive prefixes, or empty segments. Structural
-///    only - no file-system canonicalization, because nothing here ever touches the file system.
-///  - **Symlink-shaped entries.** Extraction is in-memory only; entries land in a `[UInt8]` map
-///    bounded by the per-entry cap, so a symlink-shaped name has no path to resolve. Combined
-///    with the path-traversal check and extension allowlist this is sufficient for the trust
-///    claim (mirrors the Android JDK-zip rationale).
-///  - **Extension allowlist.** Names must end in `.json`, `.png`, or `.strings`, OR be exactly
-///    `signature` at the archive root.
-///  - **Duplicate entry names.** Rejected; a duplicate would let an attacker shadow a
-///    legitimate `manifest.json`.
-///  - **In-memory only.** No file output is ever opened.
-///
-/// Limit hits surface as `ResourceLimitExceeded` with the relevant `ResourceLimit`. Structural
-/// rejections (path traversal, disallowed extension, duplicate name) surface as `notAZipArchive`,
-/// mirroring Android's frozen `MalformedReason` surface.
+/// The one hardened ZIP-extraction entry point: size, count, name and extension guards, in memory only.
+/// Limit hits are `ResourceLimitExceeded`; structural rejections are `notAZipArchive`.
 internal func extractSafely(_ source: PassSource, config: ParserConfig) -> ExtractResult {
     let declaredSize: Int64?
     switch source {
@@ -51,13 +20,11 @@ internal func extractSafely(_ source: PassSource, config: ParserConfig) -> Extra
     if let declaredSize, declaredSize > config.maxArchiveBytes {
         return .failure(reason: .resourceLimitExceeded(limit: .archiveSize))
     }
-    guard let bytes = materialize(source) else {
-        return .failure(reason: .notAZipArchive)
-    }
-    // Re-check against the materialized length so a hostile under-reported size hint cannot slip
-    // an oversized archive past the up-front check.
-    if Int64(bytes.count) > config.maxArchiveBytes {
-        return .failure(reason: .resourceLimitExceeded(limit: .archiveSize))
+    let bytes: [UInt8]
+    switch materialize(source, maxBytes: config.maxArchiveBytes) {
+    case .bytes(let read): bytes = read
+    case .tooLarge: return .failure(reason: .resourceLimitExceeded(limit: .archiveSize))
+    case .unreadable: return .failure(reason: .notAZipArchive)
     }
     if let magicFailure = magicByteFailure(bytes) {
         return .failure(reason: magicFailure)
@@ -65,13 +32,18 @@ internal func extractSafely(_ source: PassSource, config: ParserConfig) -> Extra
     return runZipPipeline(bytes, config: config)
 }
 
-/// Reads a `PassSource` fully into memory. Returns `nil` if a stream read fails. The stream's
-/// lifecycle is caller-owned (mirrors Android's `NonClosingInputStream`); the stream is opened
-/// here only if not already open and is not closed.
-private func materialize(_ source: PassSource) -> [UInt8]? {
+private enum Materialized {
+    case bytes([UInt8])
+    case tooLarge
+    case unreadable
+}
+
+/// Reads a stream only until it passes `maxBytes`; the caller owns it, and it is opened here but
+/// never closed.
+private func materialize(_ source: PassSource, maxBytes: Int64) -> Materialized {
     switch source {
     case .bytes(let data):
-        return [UInt8](data)
+        return .bytes([UInt8](data))
     case .stream(let stream, _):
         if stream.streamStatus == .notOpen { stream.open() }
         var out = [UInt8]()
@@ -79,11 +51,12 @@ private func materialize(_ source: PassSource) -> [UInt8]? {
         var buffer = [UInt8](repeating: 0, count: bufferSize)
         while stream.hasBytesAvailable {
             let read = stream.read(&buffer, maxLength: bufferSize)
-            if read < 0 { return nil }
+            if read < 0 { return .unreadable }
             if read == 0 { break }
             out.append(contentsOf: buffer[0..<read])
+            if Int64(out.count) > maxBytes { return .tooLarge }
         }
-        return out
+        return .bytes(out)
     }
 }
 

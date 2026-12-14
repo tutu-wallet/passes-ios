@@ -11,11 +11,26 @@ Implementations of the public protocols in this package MUST uphold:
 - **Untrusted input.** Every byte that arrives at `PassParser` /
   `PDFImporter` is treated as fully untrusted. No MIME or file-extension
   branching may relax validation.
-- **Bounded work.** PDF decode, image decode, and parser CPU time are
-  bounded. The format-level threats are enumerated once for both platforms
-  in the passes-android
+- **Bounded work.** PDF decode and image decode are bounded. The parser caps
+  archive size, entry count, entry size, nesting depth, string length and
+  manifest names before the expensive steps: a manifest string over 1,024
+  bytes, or more manifest keys than the archive has entries, is refused before
+  the JSON parse. The format-level threats are enumerated once for both
+  platforms in the passes-android
   [PDF threat model](https://github.com/tutu-wallet/passes-android/blob/main/docs/PDF_THREAT_MODEL.md);
   where the iOS controls differ, the decision is recorded in `docs/adr/`.
+  `manifest.json`, `pass.json` and `.strings` files are decoded strictly as
+  UTF-8, UTF-16 or UTF-32, chosen by a byte order mark, else by UTF-16's
+  NUL-byte pattern, else UTF-8 (UTF-32 only with a mark). A surrogate pair
+  written as two UTF-32 code points is read as that character; a lone
+  surrogate, and any bytes that do not decode, fail the file and are never
+  replaced. A `manifest.json` or `pass.json` that does not decode refuses the
+  pass; a `.strings` file that does not decode drops its locale and the pass
+  still imports. `pass.json`'s depth and string-length limits apply to the
+  UTF-8 form of the decoded text, and the JSON parser reads that same text.
+  Hashes and the signature are over each entry's bytes as shipped. An archive
+  read from a stream stops being read once it passes the size cap, whatever
+  size the source declares.
 - **No content in logs.** Telemetry uses enum-only signatures; pass content
   and PII are never logged or sent to a network.
 - **Local only.** `PassStorage` writes are encrypted at rest and excluded

@@ -1,15 +1,7 @@
 import Foundation
 
-/// Defensive ceiling check `JSONSerialization` does not natively enforce. Iterates source bytes
-/// once, tracking nesting depth and the byte length of in-progress JSON string tokens. ASCII
-/// scanning is safe over UTF-8: continuation bytes (`0x80..0xBF`) cannot collide with `{`, `}`,
-/// `[`, `]`, `"`, or `\`.
-///
-/// String byte-counting uses source bytes (overcounts by escape-sequence shrinkage), bounding
-/// JSON-bomb expansion before allocation - the overcount is conservative and never lets an
-/// over-budget string through. Returns `nil` on success, else the first arm that tripped. JSON
-/// well-formedness is intentionally not verified here; an unbalanced bracket sails through and
-/// surfaces as `invalidJson` from the typed parse.
+/// Depth and string-length ceilings over UTF-8 bytes only: callers pass the decoded text's UTF-8 form.
+/// Well-formedness is not checked here; the typed parse rejects bad JSON.
 internal func enforceJsonLimits(_ bytes: [UInt8], config: ParserConfig) -> PassJsonFailure? {
     var state = JsonLimitTokenizer(maxDepth: config.maxJsonDepth, maxStringBytes: config.maxJsonStringBytes)
     var i = 0
