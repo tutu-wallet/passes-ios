@@ -4,10 +4,8 @@ import Testing
 
 @testable import PassesStorage
 
-/// Coverage for the at-rest protection applied by `GrdbDatabaseFactory` and verified by
-/// `DataProtectionAssertion` (ios-b1f.5). Backup exclusion is cross-platform and asserted
-/// here on the macOS test host; `FileProtectionType.complete` is iOS-only and is a documented
-/// no-op off-device, so the assertion treats it as vacuously satisfied on macOS.
+/// The at-rest protection `GrdbDatabaseFactory` applies, as `DataProtectionAssertion` reports it.
+/// File protection is iOS-only and vacuously satisfied on macOS; backup exclusion is checked everywhere.
 @Suite("DataProtection")
 struct DataProtectionTests {
 
@@ -35,6 +33,28 @@ struct DataProtectionTests {
         }
     }
 
+    @Test func journalExistsAfterOpenAndIsProtected() throws {
+        try withTempDatabase { url in
+            _ = try GrdbDatabaseFactory.open(at: url)
+            let report = DataProtectionAssertion.assert(databaseURL: url)
+            let journal = report.states.first { $0.fileName.hasSuffix("-journal") }
+            #expect(journal?.exists == true)
+            #expect(journal?.excludedFromBackup == true)
+        }
+    }
+
+    @Test func databaseAndJournalAreProtectedBeforeTheConnectionOpens() throws {
+        try withTempDatabase { url in
+            try GrdbDatabaseFactory.prepareFiles(at: url)
+            let report = DataProtectionAssertion.assert(databaseURL: url)
+            for state in report.states
+            where state.fileName == url.lastPathComponent || state.fileName.hasSuffix("-journal") {
+                #expect(state.exists)
+                #expect(state.excludedFromBackup)
+            }
+        }
+    }
+
     @Test func protectedFileURLsCoverDbAndSidecars() {
         withTempDatabase { url in
             let names = GrdbDatabaseFactory.protectedFileURLs(for: url).map(\.lastPathComponent)
@@ -47,10 +67,9 @@ struct DataProtectionTests {
         try withTempDatabase { url in
             _ = try GrdbDatabaseFactory.open(at: url)
             let report = DataProtectionAssertion.assert(databaseURL: url)
-            // A -journal sidecar typically does not exist under WAL mode; it must not break
-            // the claim (absent files are vacuously fine).
-            let journal = report.states.first { $0.fileName.hasSuffix("-journal") }
-            #expect(journal?.exists == false)
+            // The database is not in WAL mode, so no -wal sidecar exists; absent files are vacuously fine.
+            let wal = report.states.first { $0.fileName.hasSuffix("-wal") }
+            #expect(wal?.exists == false)
             #expect(report.holds)
         }
     }

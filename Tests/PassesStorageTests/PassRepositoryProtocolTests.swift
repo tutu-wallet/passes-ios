@@ -1,5 +1,5 @@
 import Foundation
-import PassesCore
+@_spi(Testing) import PassesCore
 import Testing
 
 @testable import PassesStorage
@@ -26,7 +26,7 @@ struct PassRepositoryProtocolTests {
 
     @Test func upsertReturnsSuccessResultArm() async {
         let repo: any PassRepository = FakePassRepository()
-        let result = await repo.upsert(pass: SamplePass.minimal, signatureStatus: .unsigned)
+        let result = await repo.upsert(SamplePass.parsed)
         switch result {
         case .success(let id):
             #expect(id.value == 1)
@@ -37,10 +37,7 @@ struct PassRepositoryProtocolTests {
 
     @Test func upsertFailureSurfacesStorageError() async {
         let repo = FakePassRepository(upsertResult: .failure(error: .keyUnavailable))
-        let result = await (repo as any PassRepository).upsert(
-            pass: SamplePass.minimal,
-            signatureStatus: .unsigned
-        )
+        let result = await (repo as any PassRepository).upsert(SamplePass.parsed)
         switch result {
         case .success:
             Issue.record("expected failure, got success")
@@ -185,6 +182,7 @@ private enum SamplePass {
         frontFields: PassFields(),
         backFields: []
     )
+    static let parsed = ParsedPass(pass: minimal, signatureStatus: .unsigned, archiveBytes: Data([1]))
 }
 
 /// In-file fake. Stores per-call return overrides; defaults to "trivial success" so each
@@ -220,11 +218,12 @@ private final class FakePassRepository: PassRepository, @unchecked Sendable {
         }
     }
 
-    func upsert(
-        pass: Pass,
-        signatureStatus: SignatureStatus
-    ) async -> StorageResult<PassRecordId> {
+    func upsert(_ parsed: ParsedPass) async -> StorageResult<PassRecordId> {
         upsertResult
+    }
+
+    func loadArchiveBytes(id: PassRecordId) async -> StorageResult<Data?> {
+        .success(value: nil)
     }
 
     func load(id: PassRecordId) async -> StorageResult<StoredPass> {

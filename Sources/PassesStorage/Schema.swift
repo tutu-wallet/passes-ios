@@ -1,24 +1,18 @@
 import Foundation
 
-/// The on-disk schema. Single source of truth for table and column names, version, and
-/// DDL statements. The production implementation executes `ddl` verbatim against the
-/// SQLCipher-opened database; tests execute the same statements against an in-memory
-/// SQLite to verify schema-roundtrip behavior without platform dependencies.
-///
-/// Bumping `version` requires a new entry in `migrations` and a corresponding test that
-/// walks every prior version up to current. Forward-only: rollback is not supported, per
-/// ADR 0002 (a downgraded build refuses to open the DB and surfaces
-/// `StorageError.unsupported`).
+/// The on-disk schema: names, version, DDL and migrations, which only go forward.
+/// A build older than the file refuses to open it (`StorageError.unsupported`).
 public enum Schema {
     public static let databaseName: String = "walt_passes.db"
 
-    public static let version: Int = 8
+    public static let version: Int = 9
 
     public enum Tables {
         public static let schemaMeta: String = "schema_meta"
         public static let passes: String = "passes"
         public static let passImages: String = "pass_images"
         public static let passLocales: String = "pass_locales"
+        public static let passArchives: String = "pass_archives"
         public static let documents: String = "documents"
         public static let documentThumbnails: String = "document_thumbnails"
         public static let documentPageRasters: String = "document_page_rasters"
@@ -31,6 +25,7 @@ public enum Schema {
         public static let wrappedDbKeyIv: String = "wrapped_db_key_iv"
         public static let keyAlias: String = "key_alias"
         public static let keyBacking: String = "key_backing"
+        public static let freePagesWiped: String = "free_pages_wiped"
     }
 
     /// Statements that introduced the v3 scannable-cards table. Kept verbatim so a
@@ -165,6 +160,18 @@ public enum Schema {
         "ALTER TABLE documents ADD COLUMN barcode_format TEXT",
     ]
 
+    /// v9: the original `.pkpass` bytes. A sidecar, not a column, so no query on `passes` can load
+    /// them; passes stored earlier have no row.
+    private static let v9PassArchiveTable: [String] = [
+        """
+        CREATE TABLE IF NOT EXISTS pass_archives (
+            pass_id INTEGER NOT NULL REFERENCES passes(id) ON DELETE CASCADE,
+            bytes   BLOB    NOT NULL,
+            PRIMARY KEY (pass_id)
+        )
+        """
+    ]
+
     /// The DDL block that brings a fresh database to `version`. Statements are listed in
     /// dependency order (parent tables before child tables); they are executed in a
     /// single transaction by the implementation.
@@ -226,7 +233,7 @@ public enum Schema {
             )
             """,
         ] + v2DocumentTables + v4ScannableCardTables + v6PageRasterTables
-            + v7DocumentFormatColumns + v8BarcodeColumns)
+            + v7DocumentFormatColumns + v8BarcodeColumns + v9PassArchiveTable)
 
     /// v4 -> v5 migration. Adds the nullable `user_label` column to `passes` for the
     /// user-supplied display-label override. Additive (existing rows get NULL); mirrored in
@@ -235,34 +242,8 @@ public enum Schema {
         "ALTER TABLE passes ADD COLUMN user_label TEXT"
     ]
 
-    /// Schema migrations, keyed by `fromVersion`. Forward-only per ADR 0002. Each
-    /// entry's statements are executed inside a single transaction; the
-    /// `schema_meta.schema_version` row is bumped to `fromVersion + 1` in the same
-    /// transaction so a partial upgrade is impossible.
-    ///
-    /// v1 -> v2 introduces `documents` and `document_thumbnails` for PDF document
-    /// support (ADR 0005). The new tables live in the same SQLCipher database, so no
-    /// XML / Auto Backup change is needed: the file-level exclusion already covers them.
-    ///
-    /// v2 -> v3 introduces `scannable_cards` for user-generated scannable artifacts.
-    ///
-    /// v3 -> v4 drops the now-unused `color_argb` column from `scannable_cards`. The
-    /// consumer no longer reads or writes the field; the column was dormant
-    /// user-private data on disk. Row identity is preserved; per-row colour bytes are
-    /// lost, which is intentional — Walt already stopped reading them.
-    ///
-    /// v4 -> v5 adds the nullable `user_label` column to `passes` for the user-supplied
-    /// display-label override (side-channel beside the signed `pass_json`).
-    ///
-    /// v5 -> v6 introduces `document_page_rasters` for the render-once contract
-    /// (ios-dts.16): every page of a stored document is rasterised once at import and
-    /// display never re-parses the original bytes. Existing documents have no raster rows
-    /// (the self-heal read path backfills them lazily, one bounded render per legacy
-    /// document). iOS-only — see `v6PageRasterTables`.
-    ///
-    /// v6 -> v7 adds the `format` discriminator + image dimensions; v7 -> v8 the
-    /// composite barcode pair (Android v6/v7 mirrors — the iOS chain runs one version
-    /// ahead from v6 on; ios-dts.1).
+    /// Forward-only migrations keyed by `fromVersion`, each run in one transaction with its version bump.
+    /// From v6 the iOS chain runs one version ahead of Android.
     public static let migrations: [Int: [String]] = [
         1: v2DocumentTables,
         2: v3ScannableCardTables,
@@ -271,5 +252,6 @@ public enum Schema {
         5: v6PageRasterTables,
         6: v7DocumentFormatColumns,
         7: v8BarcodeColumns,
+        8: v9PassArchiveTable,
     ]
 }

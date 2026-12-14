@@ -1,17 +1,9 @@
 import Foundation
 
-/// Outcome of attempting to parse a PKPASS archive. The four arms partition along trust /
-/// recoverability lines so that the consumer UI can render distinct states without inspecting
-/// exception messages:
-///
-/// - `success`: a usable `Pass`. Trust level is in the accompanying `SignatureStatus`.
-/// - `tampered`: the archive's signature or per-file hash did not validate. Never coalesce
-///   with `malformed` in UI; tampering implies a security event, malformedness does not.
-/// - `malformed`: the archive structure is invalid or exceeds a configured resource limit.
-/// - `unsupported`: the archive is structurally valid but uses a feature this parser does
-///   not handle (e.g. an unknown formatVersion).
+/// What a parse produced. `tampered` is a security event, so never fold it into `malformed`;
+/// `unsupported` is a valid archive using a feature the parser does not handle.
 public enum ParseResult: Sendable, Equatable {
-    case success(pass: Pass, signatureStatus: SignatureStatus)
+    case success(ParsedPass)
     case tampered(reason: TamperReason)
     case malformed(reason: MalformedReason)
     case unsupported(reason: UnsupportedReason)

@@ -60,10 +60,8 @@ public enum StorageError: Sendable, Equatable {
     /// reaches disk.
     case scannableCardRejected(reason: ScannableCardRejectionReason)
 
-    /// A pass-side update (today: `user_label`) was refused by a storage-layer bound check.
-    /// Carries a typed `PassUpdateRejectedKind` so the consumer localizes without re-running
-    /// the check. Takes precedence over `integrityViolation`: a too-long label on an unknown
-    /// id surfaces here, because the bound is checked before the row lookup.
+    /// A pass write was refused by a storage bound; nothing was written. Checked before the row
+    /// lookup, so it takes precedence over `integrityViolation`.
     case passRejected(kind: PassUpdateRejectedKind)
 
     /// The schema version on disk is newer than this build of `PassesStorage`
@@ -95,10 +93,17 @@ public enum ScannableCardRejectionReason: Sendable, Equatable {
     case encoderFailure(reason: EncoderFailureReason)
 }
 
-/// Why a pass-side update (today: `updatePassUserLabel`) was refused by a storage-layer
-/// bound check. Mirrors passes-android `PassUpdateRejectedKind`.
+/// Why a pass write was refused: the label by `updatePassUserLabel`, the archive by `upsert`.
 public enum PassUpdateRejectedKind: Sendable, Equatable, CaseIterable {
     case labelTooLong
+    case archiveEmpty
+    case archiveOversized
+}
+
+/// Storage ceiling on a retained archive, whatever `ParserConfig.maxArchiveBytes` the host parsed
+/// with; same figure as the parser default.
+public enum PassArchiveBounds {
+    public static let maxBytes: Int64 = ParserConfig.defaultMaxArchiveBytes
 }
 
 /// Bounds for the user-supplied pass-label override. The cap lives only at this layer;

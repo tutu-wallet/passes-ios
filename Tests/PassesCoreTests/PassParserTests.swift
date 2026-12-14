@@ -17,11 +17,12 @@ struct PassParserTests {
         let payload = [ZipBuilder.File(passJsonFileName, PkpassFixtures.passJson())]
         let archive = PkpassFixtures.unsignedArchive(payload: payload)
         let result = parse(archive)
-        guard case .success(let pass, let status) = result else {
+        guard case .success(let parsed) = result else {
             Issue.record("expected success, got \(result)")
             return
         }
-        #expect(status == .unsigned)
+        let pass = parsed.pass
+        #expect(parsed.signatureStatus == .unsigned)
         #expect(pass.type == .generic)
         #expect(pass.serialNumber == "ABC123")
         #expect(pass.organizationName == "Walt")
@@ -35,6 +36,26 @@ struct PassParserTests {
         let result = parser.parse(source: .stream(stream, sizeHintBytes: Int64(archive.count)))
         if case .success = result { return }
         Issue.record("expected success, got \(result)")
+    }
+
+    /// Retained bytes must be the source's own, from either source arm and from a slice of a larger buffer.
+    @Test func successCarriesTheExactArchiveBytes() {
+        let payload = [ZipBuilder.File(passJsonFileName, PkpassFixtures.passJson())]
+        let archive = Data(PkpassFixtures.unsignedArchive(payload: payload))
+        let padded = Data([0xAA, 0xBB]) + archive + Data([0xCC])
+        let sources: [PassSource] = [
+            .bytes(archive),
+            .bytes(padded[2..<(2 + archive.count)]),
+            .stream(InputStream(data: archive), sizeHintBytes: nil),
+        ]
+        for source in sources {
+            guard case .success(let parsed) = PassParserFactory.create().parse(source: source) else {
+                Issue.record("expected success")
+                return
+            }
+            #expect(parsed.archiveBytes == archive)
+            #expect(parsed.archiveBytes.startIndex == 0)
+        }
     }
 
     @Test func unsignedRejectedInStrictMode() {
@@ -87,11 +108,11 @@ struct PassParserTests {
         ]
         let archive = PkpassFixtures.unsignedArchive(payload: payload)
         let result = parse(archive)
-        guard case .success(let pass, _) = result else {
+        guard case .success(let parsed) = result else {
             Issue.record("expected success, got \(result)")
             return
         }
-        #expect(pass.locales[PassLocale("en")]?.entries["k"] == "Hello")
+        #expect(parsed.pass.locales[PassLocale("en")]?.entries["k"] == "Hello")
     }
 
     // MARK: Locale drop (Android #275)
@@ -103,11 +124,11 @@ struct PassParserTests {
     }
 
     private func locales(_ result: ParseResult) -> [PassLocale: LocalizedStrings]? {
-        guard case .success(let pass, _) = result else {
+        guard case .success(let parsed) = result else {
             Issue.record("expected success, got \(result)")
             return nil
         }
-        return pass.locales
+        return parsed.pass.locales
     }
 
     private let goodStrings = [UInt8]("\"k\" = \"Hello\";".utf8)
@@ -179,11 +200,11 @@ struct PassParserTests {
         ]
         let archive = PkpassFixtures.unsignedArchive(payload: payload)
         let result = parse(archive)
-        guard case .success(let pass, _) = result else {
+        guard case .success(let parsed) = result else {
             Issue.record("expected success, got \(result)")
             return
         }
-        #expect(pass.images[.icon] != nil)
+        #expect(parsed.pass.images[.icon] != nil)
     }
 
     @Test func appleVerifiedWhenChainReachesBundledRoot() throws {

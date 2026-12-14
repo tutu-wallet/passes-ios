@@ -34,10 +34,9 @@ public final class GrdbPassRepository: PassRepository, @unchecked Sendable {
     private let stateLock = NSLock()
     private var closed = false
 
-    /// Opens a repository over an already-migrated `DatabaseQueue` (see `GrdbDatabaseFactory`)
-    /// and seeds the snapshots from disk. `clock` is injected for deterministic tests; it
-    /// defaults to wall-clock epoch milliseconds.
-    public init(
+    /// Over an already-migrated queue from `GrdbDatabaseFactory`; `open(at:clock:)` is the way in.
+    /// `clock` is injected for deterministic tests.
+    init(
         dbQueue: DatabaseQueue,
         clock: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
     ) throws {
@@ -71,15 +70,18 @@ public final class GrdbPassRepository: PassRepository, @unchecked Sendable {
         passesBroadcaster.stream()
     }
 
-    public func upsert(
-        pass: Pass,
-        signatureStatus: SignatureStatus
-    ) async -> StorageResult<PassRecordId> {
+    public func upsert(_ parsed: ParsedPass) async -> StorageResult<PassRecordId> {
         guard ensureOpen() else { return .failure(error: .databaseLocked) }
+        if parsed.archiveBytes.isEmpty {
+            return .failure(error: .passRejected(kind: .archiveEmpty))
+        }
+        if parsed.archiveBytes.count > PassArchiveBounds.maxBytes {
+            return .failure(error: .passRejected(kind: .archiveOversized))
+        }
         let now = clock()
         do {
             let id = try await dbQueue.write { db in
-                try GrdbPassStore.upsert(pass: pass, signatureStatus: signatureStatus, nowEpochMs: now, db)
+                try GrdbPassStore.upsert(parsed, nowEpochMs: now, db)
             }
             await refreshPasses()
             return .success(value: id)
@@ -95,6 +97,19 @@ public final class GrdbPassRepository: PassRepository, @unchecked Sendable {
                 return .failure(error: .integrityViolation(recordId: .pass(id)))
             }
             return .success(value: stored)
+        } catch {
+            return .failure(error: StorageErrorMapper.map(error))
+        }
+    }
+
+    public func loadArchiveBytes(id: PassRecordId) async -> StorageResult<Data?> {
+        guard ensureOpen() else { return .failure(error: .databaseLocked) }
+        do {
+            switch try await dbQueue.read({ try GrdbPassStore.archive(byId: id, $0) }) {
+            case .noPass: return .failure(error: .integrityViolation(recordId: .pass(id)))
+            case .noArchive: return .success(value: nil)
+            case .bytes(let bytes): return .success(value: bytes)
+            }
         } catch {
             return .failure(error: StorageErrorMapper.map(error))
         }

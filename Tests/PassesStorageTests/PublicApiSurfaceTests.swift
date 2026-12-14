@@ -92,6 +92,10 @@ struct PublicApiSurfaceTests {
         }
     }
 
+    @Test func passUpdateRejectedKindArms() {
+        #expect(PassUpdateRejectedKind.allCases == [.labelTooLong, .archiveEmpty, .archiveOversized])
+    }
+
     @Test func unknownStorageFailureKindCoversTheDocumentedFiveBuckets() {
         #expect(
             UnknownStorageFailureKind.allCases == [
@@ -128,24 +132,20 @@ struct PublicApiSurfaceTests {
         #expect(labels == ["pass:1", "doc:2", "card:3"])
     }
 
-    @Test func schemaDeclaresEightTablesAndIsAtVersionEight() {
-        #expect(Schema.version == 8)
+    @Test func schemaDeclaresNineTablesAndIsAtVersionNine() {
+        #expect(Schema.version == 9)
         #expect(Schema.Tables.schemaMeta == "schema_meta")
         #expect(Schema.Tables.passes == "passes")
         #expect(Schema.Tables.passImages == "pass_images")
         #expect(Schema.Tables.passLocales == "pass_locales")
+        #expect(Schema.Tables.passArchives == "pass_archives")
         #expect(Schema.Tables.documents == "documents")
         #expect(Schema.Tables.documentThumbnails == "document_thumbnails")
         #expect(Schema.Tables.documentPageRasters == "document_page_rasters")
         #expect(Schema.Tables.scannableCards == "scannable_cards")
-        // schema_meta + passes (v5 shape, incl. user_label) + 3 pass-side indexes
-        // + pass_images + pass_locales + documents + 1 document index
-        // + document_thumbnails + scannable_cards (v4 shape, no color_argb)
-        // + 1 scannable-card index + document_page_rasters (v6, ios-dts.16)
-        // + 3 v7 format/dimension ALTERs + 2 v8 barcode ALTERs (ios-dts.1)
-        // = 18 statements.
-        #expect(Schema.ddl.count == 18)
-        #expect(Set(Schema.migrations.keys) == Set([1, 2, 3, 4, 5, 6, 7]))
+        // One statement per table, index and ALTER in the current shape.
+        #expect(Schema.ddl.count == 19)
+        #expect(Set(Schema.migrations.keys) == Set([1, 2, 3, 4, 5, 6, 7, 8]))
     }
 
     @Test func metaKeysAreThePersistenceVocabularyDocumentedInTheAdr() {
