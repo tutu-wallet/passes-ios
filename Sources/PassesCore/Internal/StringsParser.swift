@@ -18,26 +18,10 @@ internal enum StringsFailure: Error, Equatable {
     case valueTooLong
 }
 
-/// Parses a single Apple .strings localization payload into a `LocalizedStrings`. Pure function:
-/// iteration order matches source order, duplicate keys are last-write-wins (matching Apple).
-///
-/// Three layers run in order, earliest-firing wins:
-///  1. Charset BOM-sniff and strict decode - UTF-16 LE/BE or UTF-8 BOM signs the file, else
-///     UTF-8 is the documented default. A non-UTF-8 sequence with no BOM fails as
-///     `invalidEncoding` rather than yielding replacement characters.
-///  2. Hand-rolled lexer - single-pass walker with explicit in-string / in-comment state.
-///     Handles Apple's `\Uxxxx` (4 hex digits, not a 21-bit codepoint), supplementary-plane
-///     `\Uxxxx\Uxxxx` surrogate pairs, non-nesting block comments, and the rule that a
-///     backslash before EOL is not a line continuation.
-///  3. Per-value byte cap - `maxJsonStringBytes` applies to each decoded value (UTF-8 byte
-///     equivalent, conservatively summed per code unit so an oversized value is rejected mid-read).
-/// The cap is applied to values only, not keys: keys are dotted identifiers that routinely
-/// exceed any sensible value cap; the cap bounds rendered-surface memory, not key length.
-///
-/// Narrower than passes-android #275, which widened its grammar to unquoted and single-quoted
-/// tokens, the `"key";` shorthand and more escapes. Such files drop their locale here.
+/// Parses one `.strings` file after `decodeText`, in source order, a repeated key keeping its last value.
+/// Each value is capped at `maxJsonStringBytes`, keys are not; files outside the grammar drop their locale.
 internal func parseStrings(_ bytes: [UInt8], config: ParserConfig) -> StringsResult {
-    guard let text = decodeWithBomSniff(bytes) else {
+    guard let text = decodeText(bytes) else {
         return .failed(.invalidEncoding)
     }
     do {
@@ -48,32 +32,6 @@ internal func parseStrings(_ bytes: [UInt8], config: ParserConfig) -> StringsRes
     } catch {
         return .failed(.invalidEncoding)
     }
-}
-
-/// BOM-sniffs the leading bytes for UTF-16 LE/BE / UTF-8 and decodes the rest strictly. Returns
-/// `nil` if decoding fails. UTF-8 is the no-BOM default per Apple's documented behavior. The BOM
-/// is stripped before decoding so it does not surface as a spurious U+FEFF first character.
-///
-/// `String(data:encoding:)` returns `nil` on invalid UTF-8, which is the strict-decode posture
-/// Android gets from a `CodingErrorAction.REPORT` decoder.
-private func decodeWithBomSniff(_ bytes: [UInt8]) -> String? {
-    let (encoding, skip): (String.Encoding, Int)
-    if hasPrefix(bytes, bomUtf8) {
-        (encoding, skip) = (.utf8, bomUtf8.count)
-    } else if hasPrefix(bytes, bomUtf16be) {
-        (encoding, skip) = (.utf16BigEndian, bomUtf16be.count)
-    } else if hasPrefix(bytes, bomUtf16le) {
-        (encoding, skip) = (.utf16LittleEndian, bomUtf16le.count)
-    } else {
-        (encoding, skip) = (.utf8, 0)
-    }
-    let payload = Data(bytes[skip...])
-    return String(data: payload, encoding: encoding)
-}
-
-private func hasPrefix(_ bytes: [UInt8], _ prefix: [UInt8]) -> Bool {
-    guard bytes.count >= prefix.count else { return false }
-    return Array(bytes[0..<prefix.count]) == prefix
 }
 
 /// Conservative UTF-8 byte count for a single UTF-16 code unit. Surrogate halves count as 3
@@ -273,7 +231,3 @@ private let unicodeEscapeHexDigits = 4
 private let surrogatePartnerPrefixLen = 2
 private let utf8TwoByteThreshold = 0x80
 private let utf8ThreeByteThreshold = 0x800
-
-private let bomUtf8: [UInt8] = [0xEF, 0xBB, 0xBF]
-private let bomUtf16be: [UInt8] = [0xFE, 0xFF]
-private let bomUtf16le: [UInt8] = [0xFF, 0xFE]

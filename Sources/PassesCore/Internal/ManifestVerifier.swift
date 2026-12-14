@@ -46,7 +46,7 @@ internal func verifyManifest(_ entries: [(name: String, bytes: [UInt8])]) -> Man
         return .failed(.missing)
     }
     let failure: ManifestFailure?
-    switch parseManifest(manifestBytes) {
+    switch parseManifest(manifestBytes, entryCount: entries.count) {
     case .failed(let f): failure = f
     case .ok(let declared): failure = validateAllEntries(declared, entries: entries, byName: byName)
     }
@@ -59,21 +59,24 @@ private enum ManifestParse {
     case failed(ManifestFailure)
 }
 
-private func parseManifest(_ manifestBytes: [UInt8]) -> ManifestParse {
+private func parseManifest(_ manifestBytes: [UInt8], entryCount: Int) -> ManifestParse {
+    // Hashes and the signature stay on the bytes as shipped; only this parse reads the decoded text.
+    guard let text = decodeText(manifestBytes), let utf8 = jsonUtf8(text) else { return .failed(.invalidJson) }
+    // Cap names and count before the parse: a manifest with more keys than entries cannot verify.
+    if enforceJsonLimits(utf8, config: manifestLimits) != nil { return .failed(.invalidJson) }
+    if hasMoreTopLevelKeys(than: entryCount, utf8) { return .failed(.invalidShape) }
     let object: [String: Any]
     do {
-        guard let root = try JSONSerialization.jsonObject(with: Data(manifestBytes)) as? [String: Any] else {
+        guard let root = try JSONSerialization.jsonObject(with: Data(utf8)) as? [String: Any] else {
             return .failed(.invalidShape)
         }
         object = root
     } catch {
         return .failed(.invalidJson)
     }
-    // Preserve insertion order. JSONSerialization drops it, so re-derive a stable order by
-    // walking the raw JSON for top-level keys. Order matters only for deterministic failure
-    // naming; correctness of accept/reject does not depend on it.
+    // JSONSerialization drops key order, and it picks the first failure named.
     var declared: [(key: String, value: String)] = []
-    for key in orderedTopLevelKeys(manifestBytes, fallback: Array(object.keys)) {
+    for key in orderedKeys(topLevelJsonKeys(utf8), of: object) {
         guard let raw = object[key] else { continue }
         guard let str = raw as? String else { return .failed(.invalidShape) }
         declared.append((key: key, value: str))
@@ -81,21 +84,10 @@ private func parseManifest(_ manifestBytes: [UInt8]) -> ManifestParse {
     return .ok(declared)
 }
 
-/// Recovers top-level object keys in source order. JSONSerialization gives an unordered dict, so
-/// for deterministic first-failure naming this scans the raw bytes for the first occurrence of
-/// each key. Falls back to the dict's keys if scanning misses any (correctness is unaffected;
-/// only failure-name determinism rides on order).
-private func orderedTopLevelKeys(_ bytes: [UInt8], fallback: [String]) -> [String] {
-    guard let text = String(bytes: bytes, encoding: .utf8) else { return fallback }
-    var ordered: [(key: String, pos: Int)] = []
-    for key in fallback {
-        if let range = text.range(of: "\"\(key)\"") {
-            ordered.append((key: key, pos: text.distance(from: text.startIndex, to: range.lowerBound)))
-        } else {
-            ordered.append((key: key, pos: Int.max))
-        }
-    }
-    return ordered.sorted { $0.pos < $1.pos }.map(\.key)
+/// Source-order keys, then any the scan did not name, so every parsed key is read.
+private func orderedKeys(_ scanned: [String], of object: [String: Any]) -> [String] {
+    let known = Set(scanned)
+    return scanned + object.keys.filter { !known.contains($0) }
 }
 
 private func validateAllEntries(
@@ -157,3 +149,5 @@ private func constantTimeEqual(_ a: [UInt8], _ b: [UInt8]) -> Bool {
 }
 
 private let sha1HexLength = 40
+
+private let manifestLimits = ParserConfig(maxJsonStringBytes: 1024)

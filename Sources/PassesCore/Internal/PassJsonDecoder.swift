@@ -21,20 +21,8 @@ internal enum PassJsonFailure: Equatable {
     case unknownPassStyle(raw: String)
 }
 
-/// Deserializes `pass.json` into the subset of `Pass` that pass.json owns. Pure function.
-///
-/// Three layers run in order, earliest-firing wins:
-///  1. Missing-entry check -> `missing`.
-///  2. Pre-pass tokenizer (`enforceJsonLimits`) -> enforces `maxJsonDepth` / `maxJsonStringBytes`
-///     before `JSONSerialization` allocates; post-validating a parsed tree is too late.
-///  3. `JSONSerialization` parse + structural mapping. JSONSerialization is non-lenient by
-///     default (rejects unquoted keys / single quotes -> `invalidJson`); unknown keys are
-///     ignored, so PKPASS spec additions do not break consumers.
-///
-/// **Dangerous fields.** `nfc`, `webServiceURL`, `authenticationToken`, `personalization`, and
-/// `personalizationToken` are intentionally not surfaced on `Pass`: parsed (so they cannot trip
-/// a parse failure) but discarded (no field exists to render or transmit them). The "parsed and
-/// dropped" shape is structural - there are simply no fields on `Pass` for them.
+/// `pass.json` as the part of `Pass` it owns: strict decode, limits over the UTF-8 form, then the
+/// parse of that same form. Keys with no `Pass` field are parsed and dropped.
 internal func decodePassJson(
     _ entries: [(name: String, bytes: [UInt8])],
     config: ParserConfig
@@ -43,21 +31,23 @@ internal func decodePassJson(
     guard let bytes = byName[passJsonFileName] else {
         return .failed(.missing)
     }
-    if let limitFailure = enforceJsonLimits(bytes, config: config) {
-        return .failed(limitFailure)
-    }
-    return parseAndMap(bytes)
-}
-
-private func parseAndMap(_ bytes: [UInt8]) -> PassJsonDecodeResult {
-    guard let root = try? JSONSerialization.jsonObject(with: Data(bytes)) as? [String: Any] else {
+    guard let text = decodeText(bytes), let utf8 = jsonUtf8(text) else {
         return .failed(.invalidJson)
     }
-    let orderedKeys = orderedTopLevelJsonKeys(bytes, fallback: Array(root.keys))
+    if let limitFailure = enforceJsonLimits(utf8, config: config) {
+        return .failed(limitFailure)
+    }
+    return parseAndMap(utf8)
+}
+
+private func parseAndMap(_ utf8: [UInt8]) -> PassJsonDecodeResult {
+    guard let root = try? JSONSerialization.jsonObject(with: Data(utf8)) as? [String: Any] else {
+        return .failed(.invalidJson)
+    }
     if let versionFailure = checkVersion(root) {
         return .failed(versionFailure)
     }
-    return resolveAndAssemble(root, orderedKeys: orderedKeys)
+    return resolveAndAssemble(root, utf8: utf8)
 }
 
 private func checkVersion(_ root: [String: Any]) -> PassJsonFailure? {
@@ -65,8 +55,8 @@ private func checkVersion(_ root: [String: Any]) -> PassJsonFailure? {
     return version == pkpassFormatVersion ? nil : .unknownFormatVersion(version: version ?? 0)
 }
 
-private func resolveAndAssemble(_ root: [String: Any], orderedKeys: [String]) -> PassJsonDecodeResult {
-    switch resolveStyle(root, orderedKeys: orderedKeys) {
+private func resolveAndAssemble(_ root: [String: Any], utf8: [UInt8]) -> PassJsonDecodeResult {
+    switch resolveStyle(root, utf8: utf8) {
     case .multiple:
         return .failed(.invalidShape)
     case .unknown(let raw):
@@ -132,7 +122,7 @@ private enum StyleResolution {
 /// Resolves the declared style with its sub-object, or a reason it could not. In the no-style
 /// branch the first object-valued top-level key not on the known-style or known-non-style
 /// allowlist is the unknown-style hint, in source-key order for stable reporting.
-private func resolveStyle(_ root: [String: Any], orderedKeys: [String]) -> StyleResolution {
+private func resolveStyle(_ root: [String: Any], utf8: [UInt8]) -> StyleResolution {
     let present = styleKeysInOrder.compactMap { entry in
         (root[entry.key] as? [String: Any]).map { (descriptor: entry, node: $0) }
     }
@@ -142,7 +132,7 @@ private func resolveStyle(_ root: [String: Any], orderedKeys: [String]) -> Style
     if present.count > 1 {
         return .multiple
     }
-    for key in orderedKeys {
+    for key in topLevelJsonKeys(utf8) {
         let isStyleCandidate =
             root[key] is [String: Any]
             && styleKeyToType[key] == nil
@@ -276,23 +266,6 @@ private func intExact(_ number: NSNumber) -> Int? {
     if CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
     let d = number.doubleValue
     return d == d.rounded() ? number.intValue : nil
-}
-
-/// Recovers top-level object keys in source order. JSONSerialization gives an unordered dict, so
-/// scan the raw bytes for the first occurrence of each key for deterministic unknown-style
-/// reporting. Falls back to the dict's keys if scanning misses any.
-private func orderedTopLevelJsonKeys(_ bytes: [UInt8], fallback: [String]) -> [String] {
-    guard let text = String(bytes: bytes, encoding: .utf8) else { return fallback }
-    return
-        fallback
-        .map { key -> (key: String, pos: Int) in
-            if let range = text.range(of: "\"\(key)\"") {
-                return (key, text.distance(from: text.startIndex, to: range.lowerBound))
-            }
-            return (key, Int.max)
-        }
-        .sorted { $0.pos < $1.pos }
-        .map(\.key)
 }
 
 private let styleKeyToType: [String: PassType] = [
