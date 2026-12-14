@@ -70,11 +70,12 @@ bounds set there apply in full.
   - Nothing else on the screen varies with status, and no pass is routed by status to a path
     that states none.
 - **Show the pass type yourself.** The code panel carries no "Created by you" caption. The
-  host shows its own "Pass type" row on a detail or scan screen, keeps the class distinction in
-  its list, and reaches any other showing of the code only through the detail screen. It opens
-  that screen only from the list or straight after creation or import, never from a deep link,
-  shortcut or widget. `ScannableCardView` and `ScannableCardScreen` with `.hostedTypeRow` show
-  no caption either, so the same applies beside them.
+  host shows its own "Pass type" row on a detail or scan screen. Every list of its own, an
+  archive of the same items included, names each item's class, so the user has seen it before
+  the detail screen opens. That screen opens only from such a list or straight after creation
+  or import, never from a deep link, shortcut or widget, and any other showing of the code is
+  reached only through it. `ScannableCardView` and `ScannableCardScreen` with `.hostedTypeRow`
+  show no caption either, so the same applies beside them.
 - **Where a code shows, draw no payload text of your own.** `ScannableCodePanel` and
   `ScannableCardScreen` read the payload back verbatim, inside bidi isolates. A host that
   shows a code draws no payload text beside it, even with `showReadback` off. This includes the
