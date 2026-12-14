@@ -1,0 +1,45 @@
+import PassesCore
+
+/// The kernel's words for `status`, for a host that shows no `PassFront` badge to draw whole.
+/// `locale` is the user's, never a pass's; only English exists so far.
+public func signatureStatusWords(_ status: SignatureStatus, locale: PassLocale) -> String {
+    signatureWords(for: locale).of(status)
+}
+
+/// One language's words for a pass's signature status, a string per `SignatureStatus`.
+struct SignatureWords: Equatable {
+    let appleVerified: String
+    let selfSigned: String
+    let certChainIncomplete: String
+    let unsigned: String
+
+    func of(_ status: SignatureStatus) -> String {
+        switch status {
+        case .appleVerified: return appleVerified
+        case .selfSigned: return selfSigned
+        case .certChainIncomplete: return certChainIncomplete
+        case .unsigned: return unsigned
+        }
+    }
+}
+
+/// Every locale's fallback.
+let englishSignatureWords = SignatureWords(
+    appleVerified: "Verified, Apple-issued certificate",
+    selfSigned: "Unverified, self-signed",
+    certChainIncomplete: "Unverified, certificate not confirmed",
+    unsigned: "Unverified, no signature"
+)
+
+// Compiled in, not a string resource, so no host resource can replace a word.
+let signatureWordsByLanguage: [String: SignatureWords] = ["en": englishSignatureWords]
+
+/// The words for the language of `locale`, its tag up to the first `-` or `_` compared
+/// exactly, else English.
+func signatureWords(
+    for locale: PassLocale,
+    in table: [String: SignatureWords] = signatureWordsByLanguage
+) -> SignatureWords {
+    let language = locale.tag.prefix { $0 != "-" && $0 != "_" }
+    return table[String(language)] ?? englishSignatureWords
+}

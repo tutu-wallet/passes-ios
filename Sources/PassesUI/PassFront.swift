@@ -6,10 +6,8 @@ import SwiftUI
 /// event ticket, generic/coupon/store-card). Mirror of Android's
 /// `is.walt.passes.ui.PassFront`.
 ///
-/// The signature trust badge and (when applicable) the expired overlay default
-/// to always-on. `showSignatureBadge` and `showExpiredOverlay` are the bounded
-/// host opt-outs (ADR 0003 D5); a host that opts out must disclose the
-/// equivalent signal in its own chrome.
+/// `showSignatureBadge` and `showExpiredOverlay` are the bounded host opt-outs (ADR 0003 D5); a host
+/// that opts out states the signal itself, the badge's in the words `signatureStatusWords` returns.
 public struct PassFront: View {
     let pass: Pass
     let signatureStatus: SignatureStatus

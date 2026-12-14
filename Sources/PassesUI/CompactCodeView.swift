@@ -77,9 +77,7 @@ public struct CompactCodeView: View {
 
     @ViewBuilder
     private func codeImage(_ cgImage: CGImage) -> some View {
-        let image = Image(decorative: cgImage, scale: 1, orientation: .up)
-            .interpolation(.none)
-            .resizable()
+        let image = CodeRaster(image: cgImage)
         Group {
             switch format {
             // 2D symbols carry data on both axes: never stretch.
@@ -105,6 +103,17 @@ public struct CompactCodeView: View {
         case .failure:
             return nil
         }
+    }
+}
+
+/// An encoded code's raster, scaled with nearest-neighbour so its modules stay sharp.
+struct CodeRaster: View {
+    let image: CGImage
+
+    var body: some View {
+        Image(decorative: image, scale: 1, orientation: .up)
+            .interpolation(.none)
+            .resizable()
     }
 }
 
