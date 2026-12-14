@@ -31,6 +31,9 @@ public final class GrdbPassRepository: PassRepository, @unchecked Sendable {
     private let documentsBroadcaster: Broadcaster<[DocumentRow]>
     private let scannableBroadcaster: Broadcaster<[ScannableCard]>
 
+    /// Overwrites old free pages in the background after `open(at:clock:)`; `close()` and `deinit` stop it.
+    let wiper: FreePageWiper
+
     private let stateLock = NSLock()
     private var closed = false
 
@@ -42,6 +45,7 @@ public final class GrdbPassRepository: PassRepository, @unchecked Sendable {
     ) throws {
         self.dbQueue = dbQueue
         self.clock = clock
+        wiper = FreePageWiper(queue: dbQueue)
         let (summaries, documents, cards) = try dbQueue.read {
             (
                 try GrdbPassStore.listSummaries($0),
@@ -382,6 +386,8 @@ public final class GrdbPassRepository: PassRepository, @unchecked Sendable {
 
     // MARK: - Lifecycle
 
+    deinit { wiper.cancel() }
+
     public func close() {
         stateLock.lock()
         if closed {
@@ -390,6 +396,7 @@ public final class GrdbPassRepository: PassRepository, @unchecked Sendable {
         }
         closed = true
         stateLock.unlock()
+        wiper.cancel()
         passesBroadcaster.finish()
         documentsBroadcaster.finish()
         scannableBroadcaster.finish()

@@ -36,14 +36,16 @@ Implementations of the public protocols in this package MUST uphold:
   the user's own label for it is kept.
 - **Deletion overwrites.** A delete or a replacement overwrites the old content
   in the database file with zeros (`secure_delete`), in the same transaction.
-  Opening a database written by an earlier version overwrites its free pages
-  once for content deleted before (an attempt: if it fails the open still
-  succeeds and the next open tries again); a page already reused can keep a fragment,
+  After the first open of a database written by an earlier version, its free
+  pages are overwritten once, in the background. Until that finishes, older
+  content can remain; a failed run is tried again at the next open, and one
+  stopped early, by closing the repository or by the app ending, continues
+  there. A page reused before the overwrite reaches it can keep a fragment,
   under a page in size, of older content, and SQLite can rarely keep a
-  fragment in a page it has reorganised. The rollback journal is truncated, not
-  overwritten, after each change, and has the same protection class and backup
-  exclusion as the database. Flash storage may keep earlier versions of a
-  block. All of it stays under iOS Data Protection.
+  fragment in a page it has reorganised. The rollback journal is truncated,
+  not overwritten, after each change, and has the same protection class and
+  backup exclusion as the database. Flash storage may keep earlier versions
+  of a block. All of it stays under iOS Data Protection.
 - **Confirmation gating.** Outbound URL / phone / email actions parsed out
   of a pass require explicit user confirmation before launch.
 

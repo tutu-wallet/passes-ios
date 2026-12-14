@@ -9,11 +9,11 @@ import Testing
 @Suite("Secure delete")
 struct SecureDeleteTests {
 
-    private static let mark = Data("DELETED-CONTENT!".utf8)
+    static let mark = Data("DELETED-CONTENT!".utf8)
     /// Large enough to fill pages of its own, the ones SQLite's default leaves unwiped.
     private static let blob = Data((0..<20_000).flatMap { _ in mark })
 
-    private func withTempDatabase(_ body: (URL) async throws -> Void) async throws {
+    func withTempDatabase(_ body: (URL) async throws -> Void) async throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("walt_passes_wipe_\(UUID().uuidString).db")
         defer {
@@ -24,15 +24,26 @@ struct SecureDeleteTests {
         try await body(url)
     }
 
-    private func fileHoldsMark(_ url: URL) throws -> Bool {
+    func fileHoldsMark(_ url: URL, _ pattern: Data = SecureDeleteTests.mark) throws -> Bool {
         try GrdbDatabaseFactory.protectedFileURLs(for: url)
             .filter { FileManager.default.fileExists(atPath: $0.path) }
-            .contains { try Data(contentsOf: $0).range(of: Self.mark) != nil }
+            .contains { try Data(contentsOf: $0).range(of: pattern) != nil }
     }
 
-    private func parsed(image: Data, archive: Data) -> ParsedPass {
+    /// Runs the whole wipe at once, as the repository does in the background.
+    @discardableResult
+    func wipe(_ queue: DatabaseQueue, batchBytes: Int = 1 << 20) -> Bool {
+        let wiper = FreePageWiper(queue: queue)
+        wiper.pause = 0
+        wiper.batchBytes = batchBytes
+        return wiper.run()
+    }
+
+    func parsed(image: Data, archive: Data) -> ParsedPass { parsedPass("SN", image: image, archive: archive) }
+
+    func parsedPass(_ serial: String, image: Data, archive: Data) -> ParsedPass {
         let pass = Pass(
-            type: .generic, serialNumber: "SN", description: "D", organizationName: "O",
+            type: .generic, serialNumber: serial, description: "D", organizationName: "O",
             colors: PassColors(), frontFields: PassFields(), backFields: [],
             images: [.logo: ImageBytes(bytes: image)])
         return ParsedPass(pass: pass, signatureStatus: .unsigned, archiveBytes: archive)
@@ -76,7 +87,7 @@ struct SecureDeleteTests {
     }
 
     /// A file written by the previous schema, with exactly `freePages` free pages holding `mark`.
-    private func makeV8File(at url: URL, freePages: Int) async throws {
+    func makeV8File(at url: URL, freePages: Int) async throws {
         _ = try GrdbDatabaseFactory.open(at: url).close()
         let earlier = try DatabaseQueue(path: url.path)
         try await earlier.write { db in
@@ -105,7 +116,7 @@ struct SecureDeleteTests {
         try earlier.close()
     }
 
-    /// Earlier kernels deleted without wiping; opening overwrites every free page, whatever their number.
+    /// Earlier kernels deleted without wiping; the wipe overwrites every free page, whatever their number.
     @Test(arguments: 0...8)
     func upgradeWipesEveryFreePage(freePages: Int) async throws {
         try await withTempDatabase { url in
@@ -113,6 +124,10 @@ struct SecureDeleteTests {
             #expect(try fileHoldsMark(url) == (freePages > 0), "the earlier behaviour must be reproduced")
 
             let upgraded = try GrdbDatabaseFactory.open(at: url)
+            // Opening only migrates; the migration itself takes a page, so one free page may be gone.
+            #expect(try fileHoldsMark(url) == (freePages > 1), "open must not wipe")
+            #expect(try await !wipeRecorded(upgraded))
+            #expect(wipe(upgraded))
             #expect(try !fileHoldsMark(url))
             #expect(try await upgraded.read { try Int.fetchOne($0, sql: "PRAGMA secure_delete") } == 1)
             #expect(try await wipeRecorded(upgraded))
@@ -124,6 +139,7 @@ struct SecureDeleteTests {
             try await makeV8File(at: url, freePages: 8)
             let before = try Data(contentsOf: url).count
             let upgraded = try GrdbDatabaseFactory.open(at: url)
+            wipe(upgraded)
             try upgraded.close()
             #expect(try Data(contentsOf: url).count <= before + 4 * 4096)
         }
@@ -139,26 +155,39 @@ struct SecureDeleteTests {
     @Test func reopeningAWipedFileChangesNothing() async throws {
         try await withTempDatabase { url in
             try await makeV8File(at: url, freePages: 4)
-            try GrdbDatabaseFactory.open(at: url).close()
+            let first = try GrdbDatabaseFactory.open(at: url)
+            wipe(first)
+            try first.close()
             let before = try Data(contentsOf: url)
             try GrdbDatabaseFactory.open(at: url).close()
             #expect(try Data(contentsOf: url) == before)
         }
     }
 
-    /// A broken free list makes the wipe fail; the open must still succeed, and retry next time.
+    /// A broken free list stops the wipe before it takes a page: pages already taken would leave the rest
+    /// of the list too short for a later save.
     @Test func damagedFreeListDoesNotStopTheOpen() async throws {
         try await withTempDatabase { url in
-            try await makeV8File(at: url, freePages: 8)
+            try await makeV8File(at: url, freePages: 60)
             try Self.overstateTheFreeListCount(url)
 
             let queue = try GrdbDatabaseFactory.open(at: url)
-            #expect(try await !wipeRecorded(queue))
-            #expect(try fileHoldsMark(url), "the failed wipe must have written nothing")
-            #expect(try await queue.read { try GrdbDatabaseFactory.readVersion($0) } == Schema.version)
             let repo = try GrdbPassRepository(dbQueue: queue)
-            guard case .success = await repo.upsert(parsed(image: Data([1]), archive: Data([2]))) else {
-                Issue.record("upsert failed after a failed wipe")
+            repo.wiper.pause = 0
+            repo.wiper.batchBytes = 8 * 4096
+            let freeBefore = try await queue.read { try Int.fetchOne($0, sql: "PRAGMA freelist_count") }
+            repo.wiper.startInBackgroundIfNeeded()
+            waitForWiper(repo.wiper)
+
+            #expect(repo.wiper.hasStarted)
+            #expect(try await !wipeRecorded(queue))
+            #expect(try fileHoldsMark(url), "the stopped wipe must have written nothing")
+            #expect(try await queue.read { try Int.fetchOne($0, sql: "PRAGMA freelist_count") } == freeBefore)
+            #expect(try await !tableNames(queue).contains(Schema.Tables.freePageWipe))
+            #expect(try await queue.read { try GrdbDatabaseFactory.readVersion($0) } == Schema.version)
+            let big = Data(repeating: 7, count: 100_000)
+            guard case .success = await repo.upsert(parsed(image: big, archive: Data([2]))) else {
+                Issue.record("a 100 KB save failed after the wipe stopped")
                 return
             }
             repo.close()
@@ -166,12 +195,43 @@ struct SecureDeleteTests {
 
             try Self.repairTheFreeListCount(url)
             let retried = try GrdbDatabaseFactory.open(at: url)
+            #expect(wipe(retried))
             #expect(try await wipeRecorded(retried))
             #expect(try !fileHoldsMark(url))
         }
     }
 
-    private func wipeRecorded(_ queue: DatabaseQueue) async throws -> Bool {
+    func waitForWiper(_ wiper: FreePageWiper) {
+        if !wiper.waitUntilFinished(timeout: 120) { Issue.record("the wipe did not finish in 120 s") }
+    }
+
+    /// How many descriptors this process holds on the database or one of its sidecar files.
+    func openDescriptors(for url: URL) -> Int {
+        // F_GETPATH reports the real path, so resolve the directory (/var is /private/var on a Mac).
+        let targets = Set(
+            GrdbDatabaseFactory.protectedFileURLs(for: url).compactMap { file -> String? in
+                guard let directory = realpath(file.deletingLastPathComponent().path, nil) else { return nil }
+                defer { free(directory) }
+                return String(cString: directory) + "/" + file.lastPathComponent
+            })
+        var count = 0
+        for descriptor in 0..<min(getdtablesize(), 4096) {
+            #if canImport(Darwin)
+            var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            guard fcntl(descriptor, F_GETPATH, &buffer) != -1 else { continue }
+            let path = String(bytes: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, encoding: .utf8) ?? ""
+            #else
+            guard
+                let path = try? FileManager.default.destinationOfSymbolicLink(
+                    atPath: "/proc/self/fd/\(descriptor)")
+            else { continue }
+            #endif
+            if targets.contains(path) { count += 1 }
+        }
+        return count
+    }
+
+    func wipeRecorded(_ queue: DatabaseQueue) async throws -> Bool {
         try await queue.read {
             try Int.fetchOne(
                 $0, sql: "SELECT COUNT(*) FROM schema_meta WHERE key = ?",
@@ -207,7 +267,7 @@ struct SecureDeleteTests {
 }
 
 extension Data {
-    fileprivate func repeated(to length: Int) -> Data {
+    func repeated(to length: Int) -> Data {
         var out = Data(capacity: length)
         while out.count < length { out.append(self.prefix(length - out.count)) }
         return out

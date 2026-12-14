@@ -18,6 +18,7 @@ extension GrdbPassRepository {
         do {
             let queue = try GrdbDatabaseFactory.open(at: url)
             let repository = try GrdbPassRepository(dbQueue: queue, clock: clock)
+            repository.wiper.startInBackgroundIfNeeded()
             return .success(value: repository)
         } catch {
             return .failure(error: StorageErrorMapper.map(error))
