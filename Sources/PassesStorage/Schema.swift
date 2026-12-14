@@ -17,6 +17,7 @@ public enum Schema {
         public static let documentThumbnails: String = "document_thumbnails"
         public static let documentPageRasters: String = "document_page_rasters"
         public static let scannableCards: String = "scannable_cards"
+        public static let freePageWipe: String = "wipe_free_pages"
     }
 
     public enum MetaKeys {
@@ -26,6 +27,7 @@ public enum Schema {
         public static let keyAlias: String = "key_alias"
         public static let keyBacking: String = "key_backing"
         public static let freePagesWiped: String = "free_pages_wiped"
+        public static let freePagesWipeDraining: String = "free_pages_wipe_draining"
     }
 
     /// Statements that introduced the v3 scannable-cards table. Kept verbatim so a

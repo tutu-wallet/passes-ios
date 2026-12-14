@@ -5,11 +5,13 @@ import GRDB
 /// Opens the passes database and migrates it to `Schema.version`. Encryption at rest is iOS Data
 /// Protection on the files; there is no SQLCipher key.
 enum GrdbDatabaseFactory {
-    /// Opens (creating if absent) the database at `url`, migrates it, protects its files and wipes
-    /// old free pages once. Throws `DatabaseOpenError` for a downgrade or a missing migration step.
+    /// Opens (creating if absent) the database at `url`, migrates it and protects its files.
+    /// Throws `DatabaseOpenError` for a downgrade or a missing migration step.
     static func open(at url: URL) throws -> DatabaseQueue {
         try prepareFiles(at: url)
         var configuration = Configuration()
+        // A step of the background wipe may still hold the write lock when the file is reopened.
+        configuration.busyMode = .timeout(5)
         configuration.prepareDatabase { db in
             try db.execute(sql: "PRAGMA secure_delete = ON")
             // TRUNCATE keeps the journal file, which holds old content while secure_delete zeroes it.
@@ -19,7 +21,6 @@ enum GrdbDatabaseFactory {
         // Setting the mode recovers a hot journal, which deletes it; make and protect it again.
         try prepareFiles(at: url)
         try migrate(queue)
-        wipeFreePagesOnce(queue)
         return queue
     }
 
@@ -123,36 +124,6 @@ enum GrdbDatabaseFactory {
                 """,
             arguments: [key, Data(value.utf8)]
         )
-    }
-
-    // MARK: - One-time free-page wipe
-
-    /// Overwrites the free pages of a file written before deletes were wiped, once. Best effort: a
-    /// failure (a damaged free list) rolls back, leaves the key unset and is retried at the next open.
-    static func wipeFreePagesOnce(_ queue: DatabaseQueue) {
-        try? queue.write { db in try wipeFreePages(db) }
-    }
-
-    static func wipeFreePages(_ db: Database) throws {
-        let recorded = try Int.fetchOne(
-            db, sql: "SELECT COUNT(*) FROM \(Schema.Tables.schemaMeta) WHERE key = ?",
-            arguments: [Schema.MetaKeys.freePagesWiped])
-        if recorded == 1 { return }
-        let pages = try Int.fetchOne(db, sql: "PRAGMA freelist_count") ?? 0
-        let size = try Int.fetchOne(db, sql: "PRAGMA page_size") ?? 4096
-        if pages > 0 {
-            // A row nearly a page long takes a page of its own; the table's root takes one free page,
-            // so one row per free page leaves none unwritten. Dropping it zeroes its pages (secure_delete).
-            try db.execute(sql: "CREATE TABLE wipe_free_pages (zeros BLOB NOT NULL)")
-            try db.execute(
-                sql: """
-                    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
-                    INSERT INTO wipe_free_pages (zeros) SELECT zeroblob(?) FROM n
-                    """,
-                arguments: [pages, size - 64])
-            try db.execute(sql: "DROP TABLE wipe_free_pages")
-        }
-        try writeMeta(db, Schema.MetaKeys.freePagesWiped, "1")
     }
 
     /// The version is stored as the decimal string in the `value` BLOB column. iOS passes
