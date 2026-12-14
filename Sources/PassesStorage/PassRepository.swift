@@ -1,22 +1,8 @@
 import Foundation
 import PassesCore
 
-/// The single repository contract that walt-app's `core/data-passes` module binds against.
-/// Backed by a SQLCipher database with a Keychain-wrapped key (see ADR 0002) on iOS — the
-/// Android equivalent uses Keystore. This file mirrors `passes-storage`'s
-/// `PassRepository.kt` 1:1 in surface; the SQL-backed implementation is deferred (see the
-/// repo-level `Deferred files` list).
-///
-/// All trust-claim-bearing storage logic lives behind this protocol: encryption-at-rest,
-/// backup exclusion, irreversible deletion, decoded summary maintenance.
-///
-/// Mapping from Android:
-/// - `interface PassRepository { suspend fun ... }` → `protocol PassRepository: Sendable`
-///   with `async` methods.
-/// - `val passes: StateFlow<List<PassSummary>>` → `var passes: [PassSummary] { get async }`
-///   for the current snapshot, plus `passesStream` for the cold-collect equivalent.
-/// - `Flow<List<T>>` returns → `AsyncStream<[T]>`.
-/// - `kotlin.Result`-style `StorageResult<T>` is preserved as the typed-error result.
+/// The storage contract a host binds against: passes, documents and scannable cards, with
+/// at-rest protection, backup exclusion and irreversible deletion behind it.
 public protocol PassRepository: Sendable {
     /// Current snapshot of pass summaries, sorted by `created_at_epoch_ms` descending.
     /// Backed by the `passes` row's query columns; image and locale data are NOT loaded
@@ -28,30 +14,23 @@ public protocol PassRepository: Sendable {
     /// collect path; the value side is exposed separately via `passes`.
     var passesStream: AsyncStream<[PassSummary]> { get }
 
-    /// Insert a parsed pass, or replace an existing row whose
-    /// `(type, serialNumber, organizationName)` identity matches. Returns the assigned
-    /// `PassRecordId` on success.
-    ///
-    /// On replacement the existing image and locale rows are atomically replaced inside
-    /// the same transaction. The decoded summary is recomputed from `pass`; callers do not
-    /// pass a separate summary.
-    func upsert(
-        pass: Pass,
-        signatureStatus: SignatureStatus
-    ) async -> StorageResult<PassRecordId>
+    /// Stores a pass and its original archive, replacing the row with the same type, serial number
+    /// and organisation name in one transaction. Refuses an archive outside `PassArchiveBounds`.
+    func upsert(_ parsed: ParsedPass) async -> StorageResult<PassRecordId>
 
-    /// Load a stored pass with all images and locales materialized. Use `summaryOf` for
-    /// the list view; `load` is the detail-view path.
+    /// Loads a stored pass with its images and locales, for a detail view; lists use `summaryOf`.
+    /// The archive is not read here; see `loadArchiveBytes`.
     func load(id: PassRecordId) async -> StorageResult<StoredPass>
+
+    /// The original `.pkpass` byte for byte, `nil` for a pass stored before archives were kept. It can carry
+    /// the issuer's update credential: never log it or send it to telemetry, and tell the user before sharing.
+    func loadArchiveBytes(id: PassRecordId) async -> StorageResult<Data?>
 
     /// Single-pass summary lookup without materializing image/locale rows.
     func summaryOf(id: PassRecordId) async -> StorageResult<PassSummary>
 
-    /// Irreversible delete (ADR 0002 D6). Deletes the `passes` row and its cascaded image
-    /// and locale rows in one transaction, updates the `passesStream`, then emits the
-    /// `onPassDeleted` telemetry event. No undo, no soft-delete, no VACUUM.
-    ///
-    /// Confirmation UI is the caller's responsibility; the repository trusts the call.
+    /// Deletes the pass with its images, locales and archive in one transaction and overwrites their
+    /// bytes in the file. No undo; asking the user first is the caller's job.
     func delete(id: PassRecordId) async -> StorageResult<Void>
 
     /// Set or clear the user-supplied display-label override on the pass with `id`. The

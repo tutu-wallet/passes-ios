@@ -2,10 +2,8 @@ import Foundation
 import GRDB
 import PassesCore
 
-/// Pass-table I/O: the `passes` row plus its cascaded `pass_images` and `pass_locales`
-/// children. Mirrors Android's `internal/SqlCipherPassStore.kt`. Every function takes the
-/// GRDB `Database` handle so the owning repository controls the transaction boundary
-/// (`dbQueue.write` / `dbQueue.read`); the store itself holds no state.
+/// I/O for `passes` and its cascaded children: images, locales and the archive. Holds no state; the
+/// repository passes the `Database` in and so owns the transaction.
 enum GrdbPassStore {
     /// Columns backing `PassSummary`, in a fixed order.
     private static let summaryColumns = """
@@ -68,15 +66,34 @@ enum GrdbPassStore {
         )
     }
 
-    /// Insert, or replace the row whose `(type, serial_number, organization_name)` identity
-    /// matches. On replacement the `created_at` is preserved and the image/locale children
-    /// are dropped and re-inserted, all within the caller's transaction.
+    enum StoredArchive {
+        case noPass
+        case noArchive
+        case bytes(Data)
+    }
+
+    static func archive(byId id: PassRecordId, _ db: Database) throws -> StoredArchive {
+        guard
+            let row = try Row.fetchOne(
+                db,
+                sql: """
+                    SELECT a.bytes FROM \(Schema.Tables.passes) p
+                    LEFT JOIN \(Schema.Tables.passArchives) a ON a.pass_id = p.id WHERE p.id = ?
+                    """,
+                arguments: [id.value])
+        else { return .noPass }
+        let bytes: Data? = row["bytes"]
+        return bytes.map(StoredArchive.bytes) ?? .noArchive
+    }
+
+    /// Inserts, or replaces the row with the same `(type, serial_number, organization_name)`, keeping
+    /// its id and `created_at` and re-inserting its children, in the caller's transaction.
     static func upsert(
-        pass: Pass,
-        signatureStatus: SignatureStatus,
+        _ parsed: ParsedPass,
         nowEpochMs: Int64,
         _ db: Database
     ) throws -> PassRecordId {
+        let pass = parsed.pass
         let existing = try Row.fetchOne(
             db,
             sql: "SELECT id, created_at_epoch_ms FROM \(Schema.Tables.passes) "
@@ -85,7 +102,7 @@ enum GrdbPassStore {
         )
         let existingId: Int64? = existing.map { $0["id"] }
         let createdAt: Int64 = existing.map { $0["created_at_epoch_ms"] } ?? nowEpochMs
-        let kind = signatureStatus.toKind().dbValue
+        let kind = parsed.signatureStatus.toKind().dbValue
         let passJson = try PassBlob.encode(pass)
 
         let rowId: Int64
@@ -104,14 +121,9 @@ enum GrdbPassStore {
                     passJson, nowEpochMs, existingId,
                 ]
             )
-            try db.execute(
-                sql: "DELETE FROM \(Schema.Tables.passImages) WHERE pass_id = ?",
-                arguments: [existingId]
-            )
-            try db.execute(
-                sql: "DELETE FROM \(Schema.Tables.passLocales) WHERE pass_id = ?",
-                arguments: [existingId]
-            )
+            for table in [Schema.Tables.passImages, Schema.Tables.passLocales, Schema.Tables.passArchives] {
+                try db.execute(sql: "DELETE FROM \(table) WHERE pass_id = ?", arguments: [existingId])
+            }
             rowId = existingId
         } else {
             try db.execute(
@@ -133,10 +145,13 @@ enum GrdbPassStore {
 
         try writeImages(pass.images, passId: rowId, db)
         try writeLocales(pass.locales, passId: rowId, db)
+        try db.execute(
+            sql: "INSERT INTO \(Schema.Tables.passArchives) (pass_id, bytes) VALUES (?, ?)",
+            arguments: [rowId, parsed.archiveBytes])
         return PassRecordId(rowId)
     }
 
-    /// Deletes the row (and, via `ON DELETE CASCADE`, its image/locale children). Returns
+    /// Deletes the row and, via `ON DELETE CASCADE`, its children. Returns
     /// `false` if no row matched, so the repository can surface `.integrityViolation`.
     static func delete(byId id: PassRecordId, _ db: Database) throws -> Bool {
         try db.execute(

@@ -3,10 +3,9 @@ import Foundation
 /// Outcome of running `extractSafely` over a `PassSource`. Internal only: the parser-glue layer
 /// lifts a `failure` into `ParseResult.malformed`.
 internal enum ExtractResult {
-    /// Insertion-ordered name -> bytes map mirroring the archive's central-directory order so
-    /// the downstream pass.json / manifest hash steps iterate deterministically. `archiveBytes`
-    /// is the count of compressed-archive bytes the extractor consumed.
-    case success(entries: [(name: String, bytes: [UInt8])], archiveBytes: Int64)
+    /// Entries in central-directory order, so later steps iterate deterministically, and the
+    /// whole archive as read from the source.
+    case success(entries: [(name: String, bytes: [UInt8])], archive: [UInt8])
     case failure(reason: MalformedReason)
 }
 
@@ -112,13 +111,13 @@ private func runZipPipeline(_ bytes: [UInt8], config: ParserConfig) -> ExtractRe
     } catch {
         return .failure(reason: .notAZipArchive)
     }
-    return assembleEntries(rawEntries, config: config, archiveBytes: Int64(bytes.count))
+    return assembleEntries(rawEntries, config: config, archive: bytes)
 }
 
 private func assembleEntries(
     _ rawEntries: [ZipReader.Entry],
     config: ParserConfig,
-    archiveBytes: Int64
+    archive: [UInt8]
 ) -> ExtractResult {
     var entries: [(name: String, bytes: [UInt8])] = []
     var seen = Set<String>()
@@ -141,7 +140,7 @@ private func assembleEntries(
         seen.insert(entry.name)
         entries.append((name: entry.name, bytes: entry.bytes))
     }
-    return .success(entries: entries, archiveBytes: archiveBytes)
+    return .success(entries: entries, archive: archive)
 }
 
 private func pathTraversalReason(_ name: String) -> MalformedReason? {

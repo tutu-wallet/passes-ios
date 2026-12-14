@@ -1,38 +1,67 @@
+import Darwin
 import Foundation
 import GRDB
 
-/// Opens the passes database and brings it to the current `Schema.version`.
-///
-/// Mirrors Android's `internal/SqlCipherDatabaseFactory.kt`, adapted to the iOS
-/// Data Protection model (ios-b1f epic decision 2026-06-02): there is NO SQLCipher
-/// `PRAGMA key`. Encryption-at-rest is the OS-managed `FileProtectionType.complete`
-/// attribute applied to the DB file and its sidecars, so this factory carries no
-/// `PassKeyProvider`. The class is named for the actual technology (GRDB + vanilla
-/// SQLite) rather than Android's `SqlCipher*` name, so a future security reviewer is
-/// not misled into thinking a SQLCipher key is in play. Android name:
-/// `SqlCipherDatabaseFactory`.
-///
-/// Migration is forward-only and version-tracked in the `schema_meta` table (per the
-/// kernel `Schema` contract / ADR 0002): a fresh file runs `Schema.ddl` and records the
-/// current version; an older file walks `Schema.migrations` one version at a time; a
-/// newer-than-known file refuses to open with `.unsupported`. The whole bring-up runs in
-/// a single write transaction, so a partial upgrade cannot land.
+/// Opens the passes database and migrates it to `Schema.version`. Encryption at rest is iOS Data
+/// Protection on the files; there is no SQLCipher key.
 enum GrdbDatabaseFactory {
-    /// Open (creating if absent) the database at `url`, apply Data Protection, and migrate
-    /// it to `Schema.version`. Throws `DatabaseOpenError` for a downgrade or a missing
-    /// migration step; rethrows GRDB / SQLite errors otherwise.
+    /// Opens (creating if absent) the database at `url`, migrates it, protects its files and wipes
+    /// old free pages once. Throws `DatabaseOpenError` for a downgrade or a missing migration step.
     static func open(at url: URL) throws -> DatabaseQueue {
-        let queue = try DatabaseQueue(path: url.path)
+        try prepareFiles(at: url)
+        var configuration = Configuration()
+        configuration.prepareDatabase { db in
+            try db.execute(sql: "PRAGMA secure_delete = ON")
+            // TRUNCATE keeps the journal file, which holds old content while secure_delete zeroes it.
+            try db.execute(sql: "PRAGMA journal_mode = TRUNCATE")
+        }
+        let queue = try DatabaseQueue(path: url.path, configuration: configuration)
+        // Setting the mode recovers a hot journal, which deletes it; make and protect it again.
+        try prepareFiles(at: url)
         try migrate(queue)
-        // Apply protection AFTER migration so the WAL/SHM sidecars exist and are covered too.
-        try applyDataProtection(at: url)
+        wipeFreePagesOnce(queue)
         return queue
+    }
+
+    /// Both files exist and are protected before SQLite connects: it takes the journal's class from
+    /// the database file's, and creates a missing file at the default class.
+    static func prepareFiles(at url: URL) throws {
+        try createIfAbsent(url)
+        try createIfAbsent(journalURL(for: url))
+        do {
+            try applyDataProtection(at: url)
+        } catch {
+            throw DatabaseError(resultCode: isDiskFull(error) ? .SQLITE_FULL : .SQLITE_CANTOPEN)
+        }
+    }
+
+    private static func isDiskFull(_ error: any Error) -> Bool {
+        let cocoa = error as NSError
+        return cocoa.code == CocoaError.fileWriteOutOfSpace.rawValue
+            || (cocoa.userInfo[NSUnderlyingErrorKey] as? NSError)?.code == Int(ENOSPC)
+    }
+
+    /// Creates `url` empty if absent; never touches an existing file, which may hold a hot journal.
+    private static func createIfAbsent(_ url: URL) throws {
+        let descriptor = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        if descriptor >= 0 {
+            Darwin.close(descriptor)
+        } else if errno != EEXIST {
+            // The code the mapper turns into the same typed failure SQLite's own open would give.
+            throw DatabaseError(resultCode: errno == ENOSPC ? .SQLITE_FULL : .SQLITE_CANTOPEN)
+        }
+    }
+
+    private static let journalSuffix = "-journal"
+
+    static func journalURL(for dbURL: URL) -> URL {
+        dbURL.deletingLastPathComponent().appendingPathComponent(dbURL.lastPathComponent + journalSuffix)
     }
 
     /// The DB file plus every sidecar SQLite may create alongside it. Both the protection
     /// step and the `DataProtectionAssertion` iterate this list, so they cannot drift.
     static func protectedFileURLs(for dbURL: URL) -> [URL] {
-        ["", "-wal", "-shm", "-journal"].map { suffix in
+        ["", "-wal", "-shm", journalSuffix].map { suffix in
             dbURL.deletingLastPathComponent()
                 .appendingPathComponent(dbURL.lastPathComponent + suffix)
         }
@@ -48,6 +77,7 @@ enum GrdbDatabaseFactory {
                     try db.execute(sql: statement)
                 }
                 try writeVersion(db, Schema.version)
+                try writeMeta(db, Schema.MetaKeys.freePagesWiped, "1")
                 return
             }
 
@@ -85,34 +115,57 @@ enum GrdbDatabaseFactory {
         return Int(text)
     }
 
-    /// The version is stored as the decimal string in the `value` BLOB column. iOS passes
-    /// databases never cross to Android, so byte-for-byte parity with Android's encoding is
-    /// unnecessary; a decimal string keeps the row human-readable when inspecting the DB.
-    static func writeVersion(_ db: Database, _ version: Int) throws {
+    static func writeMeta(_ db: Database, _ key: String, _ value: String) throws {
         try db.execute(
             sql: """
                 INSERT INTO \(Schema.Tables.schemaMeta) (key, value) VALUES (?, ?)
                 ON CONFLICT(key) DO UPDATE SET value = excluded.value
                 """,
-            arguments: [Schema.MetaKeys.schemaVersion, Data(String(version).utf8)]
+            arguments: [key, Data(value.utf8)]
         )
+    }
+
+    // MARK: - One-time free-page wipe
+
+    /// Overwrites the free pages of a file written before deletes were wiped, once. Best effort: a
+    /// failure (a damaged free list) rolls back, leaves the key unset and is retried at the next open.
+    static func wipeFreePagesOnce(_ queue: DatabaseQueue) {
+        try? queue.write { db in try wipeFreePages(db) }
+    }
+
+    static func wipeFreePages(_ db: Database) throws {
+        let recorded = try Int.fetchOne(
+            db, sql: "SELECT COUNT(*) FROM \(Schema.Tables.schemaMeta) WHERE key = ?",
+            arguments: [Schema.MetaKeys.freePagesWiped])
+        if recorded == 1 { return }
+        let pages = try Int.fetchOne(db, sql: "PRAGMA freelist_count") ?? 0
+        let size = try Int.fetchOne(db, sql: "PRAGMA page_size") ?? 4096
+        if pages > 0 {
+            // A row nearly a page long takes a page of its own; the table's root takes one free page,
+            // so one row per free page leaves none unwritten. Dropping it zeroes its pages (secure_delete).
+            try db.execute(sql: "CREATE TABLE wipe_free_pages (zeros BLOB NOT NULL)")
+            try db.execute(
+                sql: """
+                    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+                    INSERT INTO wipe_free_pages (zeros) SELECT zeroblob(?) FROM n
+                    """,
+                arguments: [pages, size - 64])
+            try db.execute(sql: "DROP TABLE wipe_free_pages")
+        }
+        try writeMeta(db, Schema.MetaKeys.freePagesWiped, "1")
+    }
+
+    /// The version is stored as the decimal string in the `value` BLOB column. iOS passes
+    /// databases never cross to Android, so byte-for-byte parity with Android's encoding is
+    /// unnecessary; a decimal string keeps the row human-readable when inspecting the DB.
+    static func writeVersion(_ db: Database, _ version: Int) throws {
+        try writeMeta(db, Schema.MetaKeys.schemaVersion, String(version))
     }
 
     // MARK: - Data Protection
 
-    /// Applies the two-part at-rest protection the trust claim rests on, to the DB file and
-    /// every existing sidecar:
-    ///
-    ///  1. **Backup exclusion** (`isExcludedFromBackupKey`) — keeps payment/pass data out of
-    ///     iCloud Backup and device-to-device transfer. The iOS analogue of Android's
-    ///     `<exclude>` backup rules (see `BackupRulesContract`). Cross-platform.
-    ///  2. **Encryption-at-rest** (`FileProtectionType.complete`, iOS only) — the OS keeps the
-    ///     files encrypted and unreadable while the device is locked. This is what replaces
-    ///     Android's SQLCipher page encryption under the ios-b1f Data Protection decision.
-    ///     There is NO app-managed key: the class key is OS/Secure-Enclave-managed and bound
-    ///     to the device passcode, so the kernel's SQLCipher-shaped `PassKeyProvider` /
-    ///     `DatabaseKey` / `PRAGMA key` contract has no iOS counterpart and is intentionally
-    ///     unused (see `DataProtectionAssertion` for the verifiable statement of this claim).
+    /// Excludes the database and every existing sidecar from backup and, on iOS, protects them with
+    /// `FileProtectionType.complete`. There is no app-managed key.
     static func applyDataProtection(at dbURL: URL) throws {
         let fileManager = FileManager.default
         for fileURL in protectedFileURLs(for: dbURL) where fileManager.fileExists(atPath: fileURL.path) {

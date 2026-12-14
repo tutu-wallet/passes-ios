@@ -1,6 +1,6 @@
 import Foundation
 import GRDB
-import PassesCore
+@_spi(Testing) import PassesCore
 import Testing
 
 @testable import PassesStorage
@@ -61,10 +61,16 @@ struct GrdbPassRepositoryTests {
         )
     }
 
+    private func parsed(
+        _ pass: Pass, _ status: SignatureStatus, archive: Data = Data([0x50, 0x4B])
+    ) -> ParsedPass {
+        ParsedPass(pass: pass, signatureStatus: status, archiveBytes: archive)
+    }
+
     @Test func upsertThenLoadRoundTripsImagesAndLocales() async throws {
         let repo = try makeRepository()
         let pass = samplePass()
-        guard case .success(let id) = await repo.upsert(pass: pass, signatureStatus: .selfSigned) else {
+        guard case .success(let id) = await repo.upsert(parsed(pass, .selfSigned)) else {
             Issue.record("upsert failed")
             return
         }
@@ -85,13 +91,13 @@ struct GrdbPassRepositoryTests {
         let clock = TestClock(1_000)
         let repo = try makeRepository(now: clock.now)
 
-        guard case .success(let firstId) = await repo.upsert(pass: samplePass(), signatureStatus: .unsigned) else {
+        guard case .success(let firstId) = await repo.upsert(parsed(samplePass(), .unsigned)) else {
             Issue.record("first upsert failed")
             return
         }
         clock.set(5_000)
         let updated = samplePass()  // same identity tuple (type/serial/org)
-        guard case .success(let secondId) = await repo.upsert(pass: updated, signatureStatus: .appleVerified) else {
+        guard case .success(let secondId) = await repo.upsert(parsed(updated, .appleVerified)) else {
             Issue.record("second upsert failed")
             return
         }
@@ -108,9 +114,9 @@ struct GrdbPassRepositoryTests {
         let clock = TestClock(0)
         let repo = try makeRepository(now: clock.now)
         clock.set(100)
-        _ = await repo.upsert(pass: samplePass(serial: "A"), signatureStatus: .unsigned)
+        _ = await repo.upsert(parsed(samplePass(serial: "A"), .unsigned))
         clock.set(200)
-        _ = await repo.upsert(pass: samplePass(serial: "B"), signatureStatus: .unsigned)
+        _ = await repo.upsert(parsed(samplePass(serial: "B"), .unsigned))
         let serials = await repo.passes.map(\.serialNumber)
         #expect(serials == ["B", "A"])
     }
@@ -120,14 +126,14 @@ struct GrdbPassRepositoryTests {
         var iterator = repo.passesStream.makeAsyncIterator()
         let initial = await iterator.next()
         #expect(initial?.isEmpty == true)
-        _ = await repo.upsert(pass: samplePass(), signatureStatus: .unsigned)
+        _ = await repo.upsert(parsed(samplePass(), .unsigned))
         let afterInsert = await iterator.next()
         #expect(afterInsert?.count == 1)
     }
 
     @Test func deleteRemovesRowAndAbsentIdIsIntegrityViolation() async throws {
         let repo = try makeRepository()
-        guard case .success(let id) = await repo.upsert(pass: samplePass(), signatureStatus: .unsigned) else {
+        guard case .success(let id) = await repo.upsert(parsed(samplePass(), .unsigned)) else {
             Issue.record("upsert failed")
             return
         }
@@ -146,7 +152,7 @@ struct GrdbPassRepositoryTests {
 
     @Test func updatePassUserLabelSetsTrimmedLabel() async throws {
         let repo = try makeRepository()
-        guard case .success(let id) = await repo.upsert(pass: samplePass(), signatureStatus: .unsigned) else {
+        guard case .success(let id) = await repo.upsert(parsed(samplePass(), .unsigned)) else {
             Issue.record("upsert failed")
             return
         }
@@ -163,7 +169,7 @@ struct GrdbPassRepositoryTests {
 
     @Test func updatePassUserLabelClearsOnNilOrBlank() async throws {
         let repo = try makeRepository()
-        guard case .success(let id) = await repo.upsert(pass: samplePass(), signatureStatus: .unsigned) else {
+        guard case .success(let id) = await repo.upsert(parsed(samplePass(), .unsigned)) else {
             Issue.record("upsert failed")
             return
         }
@@ -187,7 +193,7 @@ struct GrdbPassRepositoryTests {
 
     @Test func updatePassUserLabelAtCapAcceptedOverCapRejected() async throws {
         let repo = try makeRepository()
-        guard case .success(let id) = await repo.upsert(pass: samplePass(), signatureStatus: .unsigned) else {
+        guard case .success(let id) = await repo.upsert(parsed(samplePass(), .unsigned)) else {
             Issue.record("upsert failed")
             return
         }
@@ -233,7 +239,7 @@ struct GrdbPassRepositoryTests {
     @Test func updatePassUserLabelDoesNotBumpUpdatedAt() async throws {
         let clock = TestClock(1_000)
         let repo = try makeRepository(now: clock.now)
-        guard case .success(let id) = await repo.upsert(pass: samplePass(), signatureStatus: .unsigned) else {
+        guard case .success(let id) = await repo.upsert(parsed(samplePass(), .unsigned)) else {
             Issue.record("upsert failed")
             return
         }
@@ -257,7 +263,7 @@ struct GrdbPassRepositoryTests {
         let repo = try makeRepository()
         repo.close()
         repo.close()  // idempotent
-        let result = await repo.upsert(pass: samplePass(), signatureStatus: .unsigned)
+        let result = await repo.upsert(parsed(samplePass(), .unsigned))
         #expect(result == .failure(error: .databaseLocked))
     }
 
@@ -267,7 +273,7 @@ struct GrdbPassRepositoryTests {
         defer { try? FileManager.default.removeItem(at: url) }
 
         let first = try GrdbPassRepository(dbQueue: try GrdbDatabaseFactory.open(at: url), clock: { 7 })
-        _ = await first.upsert(pass: samplePass(serial: "persist"), signatureStatus: .unsigned)
+        _ = await first.upsert(parsed(samplePass(serial: "persist"), .unsigned))
         first.close()
 
         // A fresh repository over the same file sees the persisted row at construction.

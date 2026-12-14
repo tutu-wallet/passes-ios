@@ -1,12 +1,13 @@
+import Foundation
+@_spi(Testing) @testable import PassesCore
 import Testing
-
-@testable import PassesCore
 
 @Suite("ParseResult.toFailureKind")
 struct ParseFailureKindTests {
 
     @Test func successIsNotAFailure() {
-        let result = ParseResult.success(pass: Fixtures.pass, signatureStatus: .appleVerified)
+        let result = ParseResult.success(
+            ParsedPass(pass: Fixtures.pass, signatureStatus: .appleVerified, archiveBytes: Data([1])))
         #expect(result.toFailureKind() == nil)
     }
 

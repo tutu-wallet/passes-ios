@@ -30,9 +30,10 @@ internal struct DefaultPassParser: PassParser {
 
     private func runPipeline(_ source: PassSource) -> ParseResult {
         let entries: [(name: String, bytes: [UInt8])]
+        let archive: [UInt8]
         switch extractSafely(source, config: config) {
         case .failure(let reason): return .malformed(reason: reason)
-        case .success(let e, _): entries = e
+        case .success(let e, let bytes): (entries, archive) = (e, bytes)
         }
 
         let manifestBytes: [UInt8]
@@ -79,7 +80,8 @@ internal struct DefaultPassParser: PassParser {
             images: images,
             locales: locales
         )
-        return .success(pass: assembled, signatureStatus: signatureStatus)
+        return .success(
+            ParsedPass(pass: assembled, signatureStatus: signatureStatus, archiveBytes: Data(archive)))
     }
 
     private func resolveSignature(

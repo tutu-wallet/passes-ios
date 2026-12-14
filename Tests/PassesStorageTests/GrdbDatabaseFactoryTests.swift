@@ -37,7 +37,7 @@ struct GrdbDatabaseFactoryTests {
             let queue = try GrdbDatabaseFactory.open(at: url)
             let tables = [
                 Schema.Tables.schemaMeta, Schema.Tables.passes, Schema.Tables.passImages,
-                Schema.Tables.passLocales, Schema.Tables.documents,
+                Schema.Tables.passLocales, Schema.Tables.passArchives, Schema.Tables.documents,
                 Schema.Tables.documentThumbnails, Schema.Tables.documentPageRasters,
                 Schema.Tables.scannableCards,
             ]
