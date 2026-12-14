@@ -304,12 +304,15 @@ struct BoundedImageDecoderTests {
     // MARK: - Bounded wait (the §7 term: bounds the WAIT, not the work)
 
     @Test func timeoutResolvesAsDecoderUnavailable() async {
+        let hold = LaneHold()
+        defer { hold.release() }
         let result = await withImageDecodeTimeout(
             .milliseconds(30),
             lanes: ImageDecodeLanes(lanes: 1),
             timeoutValue: ImageDecodeResult.rejected(.decoderUnavailable)
         ) {
-            Thread.sleep(forTimeInterval: 2)
+            // Blocked until the test releases it, so only the deadline can resolve the caller.
+            hold.block()
             return ImageDecodeResult.rejected(.decodeFailed)
         }
         #expect(result.rejectedKind == .decoderUnavailable)
@@ -319,14 +322,10 @@ struct BoundedImageDecoderTests {
     /// never made to wait out the deadline for it.
     @Test func aRefusedSubmissionResolvesImmediatelyAsUnavailable() async {
         let lanes = ImageDecodeLanes(lanes: 1)
-        async let hog: ImageDecodeResult = withImageDecodeTimeout(
-            .seconds(2), lanes: lanes,
-            timeoutValue: .rejected(.decoderUnavailable)
-        ) {
-            Thread.sleep(forTimeInterval: 0.4)
-            return .rejected(.decodeFailed)
-        }
-        try? await Task.sleep(for: .milliseconds(100))
+        let hold = LaneHold()
+        defer { hold.release() }
+        async let held: ImageDecodeResult = hold.occupy(lanes)
+        #expect(await hold.waitUntilRunning(), "the lane must be occupied")
         let start = ContinuousClock.now
         let refused = await withImageDecodeTimeout(
             .seconds(10), lanes: lanes,
@@ -337,7 +336,8 @@ struct BoundedImageDecoderTests {
         let elapsed = ContinuousClock.now - start
         #expect(refused.rejectedKind == .decoderUnavailable)
         #expect(elapsed < .seconds(1), "a refusal must not wait out the deadline")
-        _ = await hog
+        hold.release()
+        _ = await held
     }
 
     /// The codec-free preflight runs outside the lanes: a saturated bank cannot
@@ -346,19 +346,16 @@ struct BoundedImageDecoderTests {
         var config = ImageDecodeConfig()
         config.maxBytes = 64
         let lanes = ImageDecodeLanes(lanes: 1)
-        async let hog: ImageDecodeResult = withImageDecodeTimeout(
-            .seconds(2), lanes: lanes,
-            timeoutValue: .rejected(.decoderUnavailable)
-        ) {
-            Thread.sleep(forTimeInterval: 0.4)
-            return .rejected(.decodeFailed)
-        }
-        try? await Task.sleep(for: .milliseconds(100))
+        let hold = LaneHold()
+        defer { hold.release() }
+        async let held: ImageDecodeResult = hold.occupy(lanes)
+        #expect(await hold.waitUntilRunning(), "the lane must be occupied")
         let decoder = DefaultBoundedImageDecoder(config: config, lanes: lanes)
         let png = try ImageFixtures.png(width: 32, height: 32)
         let result = await decoder.decode(source: .data(png), maxWidthPx: 8, maxHeightPx: 8)
         #expect(result.rejectedKind == .oversizedAtImport)
-        _ = await hog
+        hold.release()
+        _ = await held
     }
 
     @Test func emptyFileFoldsToNotAnImageLikeEmptyData() async throws {
@@ -370,6 +367,40 @@ struct BoundedImageDecoderTests {
             source: .fileURL(url), maxWidthPx: 100, maxHeightPx: 100)
         #expect(result.rejectedKind == .notAnImage)
     }
+}
+
+/// An operation that blocks a lane until `release()`. `release()` is safe to call more than once,
+/// so a `defer` can free the lane when an assertion or a throw ends the test early.
+private final class LaneHold: @unchecked Sendable {
+    private let gate = DispatchSemaphore(value: 0)
+    private let running = DispatchSemaphore(value: 0)
+
+    func block() {
+        running.signal()
+        _ = gate.wait(timeout: .now() + 30)
+    }
+
+    func release() { gate.signal() }
+
+    func occupy(_ lanes: ImageDecodeLanes) async -> ImageDecodeResult {
+        await withImageDecodeTimeout(
+            .seconds(60), lanes: lanes, timeoutValue: .rejected(.decoderUnavailable)
+        ) { [self] in
+            block()
+            return .rejected(.decodeFailed)
+        }
+    }
+
+    func waitUntilRunning() async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while ContinuousClock.now < deadline {
+            if poll() { return true }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return false
+    }
+
+    private func poll() -> Bool { running.wait(timeout: .now()) == .success }
 }
 
 extension ImageDecodeResult {

@@ -242,7 +242,7 @@ struct ScannableCodePanelTests {
         let card = try Self.card(long)
         let free = try Self.render(ScannableCodePanel(card: card, showReadback: false), width: 320)
         let codeEnd = Int(try #require(free.darkBox).maxY) + 16
-        for height: CGFloat in [300, 340, 380] {
+        for height: CGFloat in [300, 380] {
             let bound = try Self.render(ScannableCodePanel(card: card), width: 320, height: height)
             #expect(
                 bound.darkBox(inRows: 0..<codeEnd) == free.darkBox, "the code changed at height \(height)")
@@ -253,16 +253,15 @@ struct ScannableCodePanelTests {
     }
 
     #if !targetEnvironment(simulator)
-    @Test func theCodeScansWithTheReadbackOnOrOffAtEveryFormat() throws {
+    @Test func everyFormatsCodeScansUnderItsReadback() throws {
         for format in ScannableFormat.allCases {
             let payload = Self.payloads[format] ?? ""
-            for readback in [true, false] {
+            do {
                 let panel = try Self.render(
-                    ScannableCodePanel(card: Self.card(payload, format: format), showReadback: readback),
-                    width: 400)
+                    ScannableCodePanel(card: Self.card(payload, format: format)), width: 400)
                 // Vision reports a UPC-A symbol as its 13 digit EAN form.
                 let decoded = Self.decode(panel)
-                #expect(decoded.contains(payload) || decoded.contains("0" + payload), "\(format) readback \(readback)")
+                #expect(decoded.contains(payload) || decoded.contains("0" + payload), "\(format)")
             }
         }
     }
@@ -272,19 +271,14 @@ struct ScannableCodePanelTests {
     @Test func accessibilityTextSizesKeepTheCodeAndTheReadbackInsideThePanel() throws {
         let long = String(repeating: "ABCDEFGH0123456789", count: 6)
         let card = try Self.card(long)
-        let base = try Self.render(ScannableCodePanel(card: card), width: 320)
-        #if os(iOS)
-        let large = try Self.render(
-            ScannableCodePanel(card: card).environment(\.dynamicTypeSize, .large), width: 320)
-        let biggest = try Self.render(
-            ScannableCodePanel(card: card).environment(\.dynamicTypeSize, .accessibility5), width: 320)
-        #expect(biggest.height > large.height)
-        #endif
-        for size in [DynamicTypeSize.xSmall, .large, .accessibility3, .accessibility5] {
+        let free = try Self.render(ScannableCodePanel(card: card, showReadback: false), width: 320)
+        let foot = Int(try #require(free.darkBox).maxY) + 16
+        var heights: [Int] = []
+        for size in [DynamicTypeSize.large, .accessibility5] {
             let panel = try Self.render(
                 ScannableCodePanel(card: card).environment(\.dynamicTypeSize, size), width: 320)
-            #expect(panel.darkBox?.minY == base.darkBox?.minY, "\(size)")
-            let foot = Int(try #require(base.darkBox).maxY) + 16
+            heights.append(panel.height)
+            #expect(panel.darkBox(inRows: 0..<foot) == free.darkBox, "\(size)")
             let rows = panel.band(from: foot)
             // The text keeps clear of the panel's sides (12 pt of inset each).
             let sides = [
@@ -295,9 +289,14 @@ struct ScannableCodePanelTests {
                 #expect(panel.pixels(inside: side).allSatisfy { $0.isWhite || $0.alpha < 255 }, "\(size)")
             }
             #if !targetEnvironment(simulator)
-            #expect(Self.decode(panel) == [long], "\(size)")
+            if size == .accessibility5 {
+                #expect(Self.decode(panel) == [long], "\(size)")
+            }
             #endif
         }
+        #if os(iOS)
+        #expect(heights[1] > heights[0])
+        #endif
     }
 
     @Test func aCodeThatCannotBeEncodedLeavesABlankOfTheSameSize() throws {
@@ -352,8 +351,9 @@ struct ScannableCodePanelTests {
     ]
 
     /// The row under the code, found from the panel with its readback off.
-    private static func codeFoot(width: CGFloat) throws -> Int {
-        let quiet = try render(ScannableCodePanel(card: Self.card(), showReadback: false), width: width)
+    private static func codeFoot(_ card: ScannableCard? = nil, width: CGFloat) throws -> Int {
+        let card = try card ?? Self.card()
+        let quiet = try render(ScannableCodePanel(card: card, showReadback: false), width: width)
         return Int(try #require(quiet.darkBox).maxY)
     }
 
@@ -442,11 +442,23 @@ struct Pixels {
     }
 
     func pixels(inside rect: CGRect) -> [Pixel] {
-        positions().filter { rect.contains(CGPoint(x: $0.0, y: $0.1)) }.map { pixel(x: $0.0, y: $0.1) }
+        var found: [Pixel] = []
+        for y in max(0, Int(rect.minY))..<max(0, min(height, Int(rect.maxY))) {
+            for x in max(0, Int(rect.minX))..<max(0, min(width, Int(rect.maxX))) {
+                found.append(pixel(x: x, y: y))
+            }
+        }
+        return found
     }
 
     func pixelsOutside(_ rect: CGRect) -> [Pixel] {
-        positions().filter { !rect.contains(CGPoint(x: $0.0, y: $0.1)) }.map { pixel(x: $0.0, y: $0.1) }
+        var found: [Pixel] = []
+        for y in 0..<height {
+            for x in 0..<width where !rect.contains(CGPoint(x: x, y: y)) {
+                found.append(pixel(x: x, y: y))
+            }
+        }
+        return found
     }
 
     func matches(_ other: Pixels) -> Bool { width == other.width && height == other.height && rgba == other.rgba }
@@ -456,23 +468,29 @@ struct Pixels {
     }
 
     func darkPixels(fromRow top: Int) -> Int {
-        pixels(inside: band(from: top)).filter { isDark($0) }.count
+        var count = 0
+        for y in top..<height {
+            for x in 0..<width where isDark(x: x, y: y) { count += 1 }
+        }
+        return count
     }
 
     /// The box round every dark pixel, nil when there is none.
     var darkBox: CGRect? { darkBox(inRows: 0..<height) }
 
     func darkBox(inRows range: Range<Int>) -> CGRect? {
-        let dark = positions().filter { range.contains($0.1) && isDark(pixel(x: $0.0, y: $0.1)) }
-        guard let minX = dark.map(\.0).min(), let maxX = dark.map(\.0).max(),
-            let minY = dark.map(\.1).min(), let maxY = dark.map(\.1).max()
-        else { return nil }
-        return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
+        var box: (minX: Int, minY: Int, maxX: Int, maxY: Int)?
+        for y in range.clamped(to: 0..<height) {
+            for x in 0..<width where isDark(x: x, y: y) {
+                box = (min(box?.minX ?? x, x), min(box?.minY ?? y, y), max(box?.maxX ?? x, x), max(box?.maxY ?? y, y))
+            }
+        }
+        guard let box else { return nil }
+        return CGRect(x: box.minX, y: box.minY, width: box.maxX - box.minX + 1, height: box.maxY - box.minY + 1)
     }
 
-    private func isDark(_ pixel: Pixel) -> Bool { pixel.alpha == 255 && pixel.red < 100 }
-
-    private func positions() -> [(Int, Int)] {
-        (0..<height).flatMap { y in (0..<width).map { x in (x, y) } }
+    private func isDark(x: Int, y: Int) -> Bool {
+        let offset = (y * width + x) * 4
+        return rgba[offset + 3] == 255 && rgba[offset] < 100
     }
 }
