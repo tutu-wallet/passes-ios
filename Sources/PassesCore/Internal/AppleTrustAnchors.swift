@@ -21,6 +21,7 @@ internal enum AppleTrustAnchors {
 
     static let bundledIntermediateFilenames = [
         "apple-wwdr-g3",
+        "apple-wwdr-g4",
         "apple-wwdr-g6",
     ]
 

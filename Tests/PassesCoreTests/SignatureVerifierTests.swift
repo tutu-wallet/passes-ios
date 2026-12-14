@@ -151,6 +151,18 @@ struct SignatureVerifierTests {
         #expect(result == .ok(.appleVerified))
     }
 
+    @Test func realAppleSignedPkpassWithoutEmbeddedIntermediateIsAppleVerified() throws {
+        // Same signature with its embedded WWDR G4 removed (certificates are not signed content).
+        // Production path: the bundled G4 must bridge the leaf to the bundled Apple Root CA.
+        let fixture = try AppleSignedFixture.load(signatureResource: "signature-without-intermediate")
+        let result = verifySignature(
+            signatureBytes: fixture.signature,
+            manifestBytes: fixture.manifest,
+            config: ParserConfig()
+        )
+        #expect(result == .ok(.appleVerified))
+    }
+
     @Test func realAppleSignedPkpassWithTamperedManifestStillFails() throws {
         // Locks the security property behind the walt-passes-ios#31 fix: the bare-rsaEncryption
         // normalization must not let a mutated manifest verify. Same real bare-RSA blob as the

@@ -1,7 +1,7 @@
 # `apple-signed/` fixture
 
-Real Apple-signed pkpass artifacts from a Tixly Chroniques ticket, copied verbatim from the
-Android kernel's `apple-signed` fixture. Used by
+Real Apple-signed pkpass artifacts from a Tixly Chroniques ticket. `manifest.json` and `signature`
+are copied verbatim from the Android kernel's `apple-signed` fixture. Used by
 `SignatureVerifierTests.realAppleSignedPkpassIsAppleVerified` to run the full production verifier
 path against a wire shape Apple ships, on top of the bundled Apple Root CA anchor set.
 
@@ -21,6 +21,10 @@ swift-certificates 1.19.x does not recognize the bare OID, so without the
   Tixly leaf certificate (CN `Pass Type ID: pass.com.tixly`, an issuer identity, not user data).
   Chain: leaf -> WWDR G4 (embedded) -> Apple Root CA (bundled anchor).
 
+- `signature-without-intermediate`: the same blob with the embedded G4 certificate removed and the
+  enclosing DER lengths shortened. Certificates are not signed content, so the signature still
+  verifies; the chain only reaches the bundled Apple Root CA through the bundled G4 intermediate.
+
 `pass.json` and the localized `*.lproj/pass.strings` files are deliberately not included: they
 hold the passenger, event and ticket-number content, and the manifest digest comparison does not
 need them.
@@ -31,6 +35,7 @@ The Tixly leaf's `notAfter` is **2027-02-04T10:18:41 UTC**. iOS verifies under
 `PermissivePolicy`, which drops the RFC 5280 expiry check, so the fixture stays `.appleVerified`
 after the leaf expires as long as the chain still builds to the bundled Apple Root CA. It breaks
 only if that anchor is unbundled or the embedded chain structure changes.
+`signature-without-intermediate` also needs the bundled WWDR G4 intermediate.
 
 ## Renewal procedure
 
@@ -38,5 +43,17 @@ only if that anchor is unbundled or the embedded chain structure changes.
 2. Unzip it and copy `manifest.json` and `signature` here, replacing the existing files. Do not
    copy `pass.json`, `*.lproj/` or image assets: they carry PII and the verifier does not need
    them.
-3. Keep the Android and iOS copies byte-identical (`shasum -a 256`).
-4. Run `swift test --filter SignatureVerifierTests`.
+3. Keep the Android and iOS copies of `manifest.json` and `signature` byte-identical
+   (`shasum -a 256`). `signature-without-intermediate` exists only here.
+4. Regenerate `signature-without-intermediate` from the new `signature`:
+   - Find the one embedded intermediate certificate, the one that issued the leaf, inside the
+     `[0]` certificates field of the SignedData. Its DER bytes must occur exactly once in the blob.
+   - Delete those bytes. Subtract their length from the DER length of every enclosing element:
+     the outer ContentInfo SEQUENCE, its `[0]` wrapper, the SignedData SEQUENCE and the
+     certificates `[0]` field. Rewrite each length field in its original width.
+   - Check that the result parses (`openssl cms -cmsout -inform DER -print`), that the removed
+     bytes equal the bundled intermediate (`shasum -a 256`), and that only the leaf remains.
+   - If the new pass was issued through a different intermediate, bundle that one first.
+5. Run `swift test --filter PassesCoreTests`. The test
+   `realAppleSignedPkpassWithoutEmbeddedIntermediateIsAppleVerified` checks that the regenerated
+   blob still verifies through the bundled intermediate.

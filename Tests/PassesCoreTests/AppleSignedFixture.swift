@@ -14,10 +14,13 @@ struct AppleSignedFixture {
     let manifest: [UInt8]
     let signature: [UInt8]
 
-    static func load(_ issuer: Issuer = .tixly) throws -> AppleSignedFixture {
+    static func load(
+        _ issuer: Issuer = .tixly,
+        signatureResource: String = "signature"
+    ) throws -> AppleSignedFixture {
         AppleSignedFixture(
             manifest: try bytes(resource: "manifest", ext: "json", issuer: issuer),
-            signature: try bytes(resource: "signature", ext: nil, issuer: issuer)
+            signature: try bytes(resource: signatureResource, ext: nil, issuer: issuer)
         )
     }
 

@@ -26,6 +26,7 @@ own: a chain that stops at one of these without reaching a root above is
 | File | Subject | SHA-256 fingerprint | Validity |
 |------|---------|---------------------|----------|
 | `apple-wwdr-g3.cer` | CN=Apple Worldwide Developer Relations Certification Authority, OU=G3, O=Apple Inc., C=US | `DC:F2:18:78:C7:7F:41:98:E4:B4:61:4F:03:D6:96:D8:9C:66:C6:60:08:D4:24:4E:1B:99:16:1A:AC:91:60:1F` | 2020-02-19 to 2030-02-20 |
+| `apple-wwdr-g4.cer` | CN=Apple Worldwide Developer Relations Certification Authority, OU=G4, O=Apple Inc., C=US | `EA:47:57:88:55:38:DD:8C:B5:9F:F4:55:6F:67:60:87:D8:3C:85:E7:09:02:C1:22:E4:2C:08:08:B5:BC:E1:4C` | 2020-12-16 to 2030-12-10 |
 | `apple-wwdr-g6.cer` | CN=Apple Worldwide Developer Relations Certification Authority, OU=G6, O=Apple Inc., C=US | `BD:D4:ED:6E:74:69:1F:0C:2B:FD:01:BE:02:96:19:7A:F1:37:9E:04:18:E2:D3:00:EF:A9:C3:BE:F6:42:CA:30` | 2021-03-17 to 2036-03-19 |
 
 The legacy WWDR CA (G1, expired 2023-02-07) is intentionally not bundled: any signature chaining
@@ -34,10 +35,17 @@ coverage.
 
 ## Sources
 
-On 2026-05-05 the five certificates were exported from the macOS system keychain and cross-checked against
-the copies inside `Xcode.app`'s `DVTFoundation.framework`. The fingerprints match the values
+On 2026-05-05 all certificates except `apple-wwdr-g4.cer` were exported from the macOS system keychain and cross-checked against
+the copies inside `Xcode.app`'s `DVTFoundation.framework`. Their fingerprints match the values
 Apple publishes at
 <https://www.apple.com/certificateauthority/>.
+
+`apple-wwdr-g4.cer` was downloaded on 2026-12-14 from
+<https://www.apple.com/certificateauthority/AppleWWDRCAG4.cer>. Apple's page lists no
+fingerprint for it, so it was checked three ways. Its SHA-256 matches the copy the Android
+kernel bundles. It is byte-identical to the G4 certificate embedded in the real Apple-signed
+fixture under `Tests/PassesCoreTests/Fixtures/apple-signed`. `openssl verify -x509_strict`
+against the bundled `apple-root-ca.cer` succeeds, and the certificate is issued by Apple Root CA.
 
 A reviewer can re-derive any of these locally with:
 
@@ -48,12 +56,13 @@ openssl x509 -in <file>.cer -inform DER -noout -subject -fingerprint -sha256
 ## Updating
 
 Adding or removing a root or intermediate (for example a future G7 WWDR) is a deliberate trust
-decision: it changes the set of signers considered Apple-issued. The change must:
+decision. A root changes the set of signers considered Apple-issued; an intermediate changes only
+which signatures may leave it out. The change must:
 
 1. Update this file (table row, source, SHA-256 fingerprint).
 2. Update `bundledTrustAnchorFilenames` and `bundledIntermediateFilenames` in
    `AppleTrustAnchors.swift`.
-3. Update the expected counts in `AppleTrustAnchorsTests` and pass `swift test`. The test checks that
-   the bundled files load, the counts match and root subjects are distinct; it does not check the
-   fingerprints above, so re-derive each changed fingerprint with the `openssl` command and compare
-   it with Apple's published value.
+3. Update the expected counts and the pinned SHA-256 table in `AppleTrustAnchorsTests` and pass
+   `swift test`. The test checks that the bundled files load, the counts match, root subjects are
+   distinct and every listed file hashes to its pinned value. Re-derive each changed fingerprint with the
+   `openssl` command and compare it with Apple's published value or another independent source.
