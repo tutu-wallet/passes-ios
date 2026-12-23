@@ -22,7 +22,7 @@ parse, so iOS reported `Tampered(SignatureCryptoFailure)`. Each kernel now carri
 
 swift-certificates parses `SignerInfo.signedAttrs` as OPTIONAL, and when it is absent
 `CMS.isValidSignature` verifies the signature directly over the `dataBytes` it is handed. The
-fallback strips `[0] signedAttrs` from the blob and passes the attribute bytes, exactly as
+fallback strips `[0] signedAttrs` from the blob and passes the attribute bytes, in the order
 received, as `dataBytes`. The library still locates the signer certificate, enforces its own
 `digestAlgorithmFor(signatureAlgorithm) == digestAlgorithm` cross-check, verifies the signature
 under the leaf's public key, and builds the chain through the same `Verifier` and
@@ -52,10 +52,9 @@ lifted out of the very bytes verified.
 ## Fail-closed floor
 
 The fallback returns nil, leaving the strict path's verdict standing and never relabelling it,
-for anything but a definite-length DER blob carrying a single SignerInfo with a present
+for anything but a blob carrying a single SignerInfo with a present
 `[0] signedAttrs` holding exactly one single-valued `messageDigest` whose digest matches.
-Indefinite-length BER lands here too, since `DER.parse` rejects it, so the fallback is
-deliberately narrower than the strict path it recovers from.
+A BER blob is given definite lengths first (see the pre-pass), so it is judged by the same rule.
 
 The single-signer guard is load-bearing, not defense-in-depth: `reserialized` emits exactly one
 SignerInfo, so the library never sees extra signers and its own `"Too many signatures"` check
@@ -63,8 +62,15 @@ cannot catch them. Mutation-tested.
 
 ## The algorithm pre-pass
 
-`normalizeCMSSignatureAlgorithm` fixes two encodings swift-certificates 1.19.x rejects, both
-targeted structurally at the sole SignerInfo so certificates are never touched:
+Every step reads the same bytes: a blob in BER, with indefinite or padded lengths, is first
+re-encoded with minimal definite ones (`withDefiniteLengths`). Without this step the rewrites below
+and the fallback find nothing to work on in such a blob, and a correct signature that needs one of
+them reads `Tampered`. Signatures are made over minimal definite lengths, and the library restores
+them too before it reads the SignedData, so the step cannot make a tampered pass verify.
+
+`normalizeCMSSignatureAlgorithm` then fixes three encodings swift-certificates rejects. The first two
+are targeted structurally at the sole SignerInfo, the third moves whole certificates. These rewrites
+never touch the bytes of a certificate, whose own signature covers its algorithm identifiers:
 
 1. **Bare `rsaEncryption` `signatureAlgorithm`** -> the implied `shaNNNWithRSAEncryption`. Apple
    PassKit ships the bare OID.
@@ -82,7 +88,7 @@ at both levels. The `apple-signed-sha256-null/` test fixture is a real Tickster 
 SHA-1 arm closes a legal-encoding gap: both real SHA-1 pkpasses inspected already carry NULL at
 both levels.
 
-Android cannot exhibit either gap: BouncyCastle's
+Android cannot exhibit either of these two gaps: BouncyCastle's
 `DefaultCMSSignatureAlgorithmNameGenerator.getSignatureName` resolves the algorithm from the two
 OIDs alone and never reads `getParameters()` (checked against bcpkix-jdk18on 1.84). The Tickster
 pass verifies on Android and would read `Tampered` on iOS without the rewrite, which is why both
@@ -96,11 +102,16 @@ at both levels and all four combinations are legal, so each is evaluated indepen
 whichever side differs is rewritten. Fixing one level alone trades one false `Tampered` for
 another.
 
-No rewrite is attempted unless the SET is a single identifier for the same digest that can be
+No digest rewrite is attempted unless the SET is a single identifier for the same digest that can be
 kept in step: the library parses it with `DER.set`, which requires lexicographic order, so
 re-encoding one member of a larger set risks breaking the ordering, and a larger set cannot be
 guaranteed to hold the rewritten identifier the `contains` check looks for. Only
 `SEQUENCE { oid }` and `SEQUENCE { oid, NULL }` are rewritten; any other parameters are left
 alone.
 
-Neither field is covered by the signature, so no rewrite can make a tampered pass verify.
+3. **Embedded certificates out of DER order** -> sorted. The library parses the `[0] certificates`
+   set with `DER.set`, which throws when its members are not in ascending order of their encodings,
+   so without the sort such a pass reads `Tampered`. The order says nothing about trust: the signer
+   is found by its identifier, and the chain is built by issuer and key.
+
+The signature covers none of what the three rewrite, so no rewrite can make a tampered pass verify.

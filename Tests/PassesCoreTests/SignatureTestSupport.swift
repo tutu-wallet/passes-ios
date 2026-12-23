@@ -171,6 +171,44 @@ internal enum SignatureTestSupport {
         )
     }
 
+    /// How a signature blob writes its lengths; the verifier must treat all of them alike.
+    internal enum LengthEncoding: CaseIterable {
+        case definite, padded, indefiniteOutside, indefiniteThroughout
+
+        func apply(_ signature: [UInt8]) throws -> [UInt8] {
+            let root = try DER.parse(signature)
+            switch self {
+            case .definite: return signature
+            case .padded: return try padded(root)
+            case .indefiniteOutside: return indefinite(root) { Array($0.encodedBytes) }
+            case .indefiniteThroughout: return indefiniteThroughout(root)
+            }
+        }
+
+        private func padded(_ node: ASN1Node) throws -> [UInt8] {
+            let content = try children(of: node).flatMap(\.encodedBytes)
+            let length = [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: content.count >> $0) }
+            return [node.encodedBytes.first!, 0x84] + length + content
+        }
+
+        private func indefiniteThroughout(_ node: ASN1Node) -> [UInt8] {
+            indefinite(node, child: indefiniteThroughout)
+        }
+
+        private func indefinite(_ node: ASN1Node, child: (ASN1Node) -> [UInt8]) -> [UInt8] {
+            guard let children = constructedChildren(of: node) else { return Array(node.encodedBytes) }
+            return [node.encodedBytes.first!, 0x80] + children.flatMap(child) + [0x00, 0x00]
+        }
+    }
+
+    /// `signature`, whose certificates `CMS.sign` wrote in DER order, with them in the reverse order.
+    static func reversingCertificates(_ signature: [UInt8]) throws -> [UInt8] {
+        let cms = try require(CMSStructure(signatureBytes: signature))
+        return try cms.reserialized(certificates: try require(cms.certificates).reversed()) { signerInfo in
+            for field in cms.signerInfoFields { signerInfo.serialize(field) }
+        }
+    }
+
     /// The digests an RSA signer can pair with bare `rsaEncryption`, and the combined OID `CMS.sign`
     /// has to be asked for to produce each.
     internal enum RSADigest: CaseIterable {
@@ -260,11 +298,13 @@ internal enum SignatureTestSupport {
     private static func signWithAttributes(
         _ manifestBytes: [UInt8],
         signer: Issued,
-        signatureAlgorithm: Certificate.SignatureAlgorithm
+        signatureAlgorithm: Certificate.SignatureAlgorithm,
+        extraCertificates: [Certificate] = []
     ) throws -> [UInt8] {
         try CMS.sign(
             manifestBytes,
             signatureAlgorithm: signatureAlgorithm,
+            additionalIntermediateCertificates: extraCertificates,
             certificate: signer.certificate,
             privateKey: signer.privateKey,
             signingTime: Date(timeIntervalSince1970: 1_750_000_000),
@@ -323,9 +363,11 @@ internal enum SignatureTestSupport {
     static func signWithWireOrderSignedAttrs(
         manifestBytes: [UInt8],
         signer: Issued,
-        shape: SignedAttrsShape = .reversed
+        shape: SignedAttrsShape = .reversed,
+        extraCertificates: [Certificate] = []
     ) throws -> [UInt8] {
-        let sorted = try signWithAttributes(manifestBytes, signer: signer, signatureAlgorithm: .ecdsaWithSHA256)
+        let sorted = try signWithAttributes(
+            manifestBytes, signer: signer, signatureAlgorithm: .ecdsaWithSHA256, extraCertificates: extraCertificates)
         return try reorderSignedAttrs(sorted, signer: signer, shape: shape)
     }
 

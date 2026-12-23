@@ -2,11 +2,8 @@ import Foundation
 import SwiftASN1
 @_spi(CMS) @_spi(DisableValidityCheck) import X509
 
-/// Outcome of running `verifySignature` over a detached PKCS#7 / CMS signature blob and the
-/// manifest bytes it claims to sign. Internal only; the parser-glue layer lifts a `failed` into
-/// the right `ParseResult` arm and an `ok` into `ParseResult.success` with the `SignatureStatus`.
-/// This layer never produces `.unsigned` - that comes from the glue layer when the `signature`
-/// archive entry is absent.
+/// What a detached CMS signature over the manifest bytes amounts to. A missing `signature` entry is the
+/// caller's to report; this never says unsigned.
 internal enum SignatureVerifyResult: Equatable {
     case ok(SignatureStatus)
     case failed(TamperReason)
@@ -40,9 +37,8 @@ internal func verifySignature(
     }
 }
 
-/// **Test seam - DO NOT call from production.** Verifies against caller-supplied anchors so the
-/// synthesized chains tests build can reach a stand-in root (Apple's WWDR key is unavailable to
-/// tests). The `ForTesting` suffix is the flag.
+/// **Test seam, not for production.** Verifies against the caller's anchors, since tests cannot sign
+/// under Apple's.
 internal func verifySignatureAgainstAnchorsForTesting(
     signatureBytes: [UInt8],
     manifestBytes: [UInt8],
@@ -77,6 +73,7 @@ private func classify(
     config: ParserConfig,
     trust: TrustContext
 ) async -> SignatureVerifyResult {
+    let signatureBytes = withDefiniteLengths(signatureBytes)
     let certificates = embeddedCertificates(signatureBytes)
     if certificates.count > config.maxCertificates { return .tooManyCertificates }
     if repeatsKeyUnderOtherNames(certificates) { return .failed(.signatureCryptoFailure) }
@@ -105,10 +102,8 @@ private func classify(
     }
 }
 
-/// Recovers a pass whose `signedAttrs` were signed unsorted, or returns nil to leave the strict
-/// path's verdict standing. Confirm-only: returning nil rather than a `TamperReason` of its own is
-/// what stops the fallback relabelling a rejection it cannot overturn.
-/// See `docs/CMS_WIRE_ORDER_SIGNEDATTRS.md`.
+/// Recovers a pass whose `signedAttrs` were signed unsorted. Nil, never a reason of its own, leaves the
+/// strict path's verdict standing. See `docs/CMS_WIRE_ORDER_SIGNEDATTRS.md`.
 private func wireOrderFallbackVerdict(
     signatureBytes: [UInt8],
     manifestBytes: [UInt8],
@@ -165,10 +160,8 @@ private func chainVerdict(signer: Certificate, config: ParserConfig) -> Signatur
     return isSelfIssued(signer) ? .ok(.selfSigned) : .ok(.certChainIncomplete)
 }
 
-/// Maps swift-certificates' free-text `invalidCMSBlock` reason onto a `TamperReason`. The reason
-/// strings come from `CMSOperations.swift`; matched on stable substrings rather than exact text
-/// so a phrasing tweak in a future swift-certificates release degrades to `signatureCryptoFailure`
-/// rather than crashing.
+/// Maps the library's free-text reason onto a `TamperReason` by stable substrings, so a reworded one
+/// degrades to `signatureCryptoFailure`.
 private func classifyInvalidBlock(_ reason: String) -> TamperReason {
     let lower = reason.lowercased()
     let signerMissing =
@@ -193,7 +186,7 @@ private func isSelfIssued(_ cert: Certificate) -> Bool {
 
 /// The nodes of the signature's certificate set, none of them built into a certificate yet.
 private func embeddedCertificates(_ signatureBytes: [UInt8]) -> [ASN1Node] {
-    guard let signedData = signedDataAsVerified(signatureBytes) else { return [] }
+    guard let signedData = signedDataFields(signatureBytes) else { return [] }
     let tag = ASN1Identifier(tagWithNumber: 0, tagClass: .contextSpecific)
     guard let field = signedData.first(where: { $0.identifier == tag }) else { return [] }
     return constructedChildren(of: field) ?? []
@@ -212,19 +205,16 @@ private func repeatsKeyUnderOtherNames(_ nodes: [ASN1Node]) -> Bool {
     return false
 }
 
-/// The SignedData fields as `CMS.isValidSignature` reads them: parsed as BER, then re-encoded to
-/// definite lengths. Nil only for a blob the library refuses too.
-private func signedDataAsVerified(_ signatureBytes: [UInt8]) -> [ASN1Node]? {
+/// The SignedData fields of bytes `withDefiniteLengths` returned: certificates still in BER would be
+/// dropped by `repeatsKeyUnderOtherNames`. Nil only for a blob the library refuses too.
+private func signedDataFields(_ signatureBytes: [UInt8]) -> [ASN1Node]? {
     guard let root = try? BER.parse(signatureBytes),
         let contentInfo = constructedChildren(of: root), contentInfo.count == 2,
         let explicit = constructedChildren(of: contentInfo[1]), explicit.count == 1
     else {
         return nil
     }
-    var serializer = DER.Serializer()
-    serializer.serialize(explicit[0])
-    guard let signedData = try? BER.parse(serializer.serializedBytes) else { return nil }
-    return constructedChildren(of: signedData)
+    return constructedChildren(of: explicit[0])
 }
 
 private func sanBytes(_ cert: Certificate) -> ArraySlice<UInt8>? {
@@ -270,36 +260,13 @@ private struct ChainPolicy: VerifierPolicy {
     }
 }
 
-/// Bridges the async `CMS.isValidSignature` to the synchronous, CPU-bound `parse()` contract.
-///
-/// **Why this shape.** A naive "spawn a Task, block the caller on a semaphore" bridge deadlocks
-/// when the caller is itself running on a Swift-concurrency cooperative-pool thread (e.g. an
-/// `async` test, or a `Task`-driven UI call): the blocked pool thread cannot run the very Task it
-/// is waiting on, and under parallel callers every pool thread can end up blocked with no thread
-/// left to make progress. We saw exactly that deadlock under `swift test`'s parallel suites.
-///
-/// The fix routes the async work through `nonisolated` unstructured concurrency on a *dedicated*
-/// thread and blocks a private dispatch worker (never the caller's pool thread): the caller
-/// blocks a `DispatchSemaphore` while a fresh `Thread` runs a `Task` to completion. The Task uses
-/// the shared executor, but because the blocking happens on threads we own (the dispatch worker /
-/// the dedicated thread), no cooperative-pool thread is ever parked, so the executor always has
-/// threads free to drive the Task. Serializing through `bridgeQueue` bounds the number of
-/// concurrent dedicated threads to one, keeping the cost predictable. `parse()` is documented as
-/// blocking / off-main, so paying one serialized hop per signature verification is acceptable.
+/// Bridges the async library call to the blocking `parse()` contract. The caller may itself be a
+/// cooperative-pool thread, so the work must not need that pool, or parallel callers deadlock.
 private func runBlocking<T: Sendable>(_ operation: @escaping @Sendable () async -> T) -> T {
     let semaphore = DispatchSemaphore(value: 0)
     let box = ResultBox<T>()
-    // The caller blocks on `semaphore` from whatever thread it is on - frequently a Swift-
-    // concurrency cooperative-pool thread (an `async` test under `swift test`'s parallel suites,
-    // or a `Task`-driven UI call). A naive `Task.detached` + block deadlocks there: the parked
-    // pool thread cannot run the Task it is waiting on, and parallel callers can park every pool
-    // thread at once with nothing left to make progress.
-    //
-    // On macOS 15 / iOS 18+ we pin the Task to a dedicated single-thread `TaskExecutor`, so the
-    // work never touches the (possibly saturated) cooperative pool. On older OSes that API is
-    // unavailable; fall back to a dedicated OS `Thread` whose `Task.detached` uses the shared
-    // pool - sufficient there because production callers run `parse` off a thread they own (per
-    // the `PassParser` contract) rather than parking the whole pool.
+    // Before iOS 18 a task cannot be pinned to a thread of its own: `Task.detached` uses the shared pool,
+    // which suffices while callers run `parse` off the pool, as `PassParser` asks.
     if #available(macOS 15.0, iOS 18.0, *) {
         let task = Task(executorPreference: bridgeExecutor) {
             box.value = await operation()
@@ -321,10 +288,7 @@ private func runBlocking<T: Sendable>(_ operation: @escaping @Sendable () async 
     return box.value!
 }
 
-/// Dedicated single-thread `TaskExecutor` used only by `runBlocking` (macOS 15 / iOS 18+).
-/// Backed by a serial `DispatchQueue`, so signature verifications run one-at-a-time on a thread
-/// we own, never on the shared cooperative pool. Shared (one queue) because pkpass parsing is
-/// infrequent and the work is CPU-bound and short.
+/// One serial queue for all verifications: they are rare, short and CPU-bound.
 @available(macOS 15.0, iOS 18.0, *)
 private let bridgeExecutor = DispatchQueueTaskExecutor(label: "is.walt.passes.core.signature-bridge")
 

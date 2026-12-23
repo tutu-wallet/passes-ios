@@ -98,9 +98,8 @@ struct CMSSignatureAlgorithmNormalizerTests {
     }
 
     @Test func normalizerLeavesUnrewritableBlobsByteIdentical() throws {
-        // Anything needing neither rewrite round-trips verbatim: non-DER garbage, and an ECDSA blob
-        // in the shape `CMS.sign` emits. The real bare-RSA fixture IS rewritten, so the round-trips
-        // above are meaningful.
+        // Garbage and an ECDSA blob as `CMS.sign` emits it need no rewrite. The real bare-RSA fixture
+        // does, so the round trips are meaningful.
         let garbage: [UInt8] = [0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01, 0x02]
         #expect(normalizeCMSSignatureAlgorithm(garbage) == garbage)
 
@@ -112,6 +111,17 @@ struct CMSSignatureAlgorithmNormalizerTests {
 
         let fixture = try AppleSignedFixture.load()
         #expect(normalizeCMSSignatureAlgorithm(fixture.signature) != fixture.signature)
+    }
+
+    @Test func normalizerSortsCertificatesAndChangesNothingElse() throws {
+        let root = try SignatureTestSupport.makeRoot(commonName: "Root")
+        let leaf = try SignatureTestSupport.makeLeaf(commonName: "Leaf", issuer: root)
+        let signed = try SignatureTestSupport.sign(
+            manifestBytes: manifest, signer: leaf, intermediates: [root.certificate])
+        let reversed = try SignatureTestSupport.reversingCertificates(signed)
+        #expect(reversed != signed)
+        #expect(normalizeCMSSignatureAlgorithm(signed) == signed)
+        #expect(normalizeCMSSignatureAlgorithm(reversed) == signed)
     }
 
     private func rsaChain() throws -> (root: SignatureTestSupport.Issued, leaf: SignatureTestSupport.Issued) {

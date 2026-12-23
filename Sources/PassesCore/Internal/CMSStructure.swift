@@ -43,20 +43,13 @@ internal func leadingOID(of node: ASN1Node) -> ASN1ObjectIdentifier? {
     return try? ASN1ObjectIdentifier(derEncoded: oidNode)
 }
 
-/// A single-signer detached CMS blob, navigated by hand.
-///
-/// Needed because swift-certificates' own `CMSContentInfo` / `CMSSignedData` / `CMSSignerInfo` are
-/// `internal`, and because its `signedAttrs` parse is the thing that fails in the wire-order case.
-/// `DER.parse` applies no SET-ordering check while still rejecting indefinite-length BER, so it sees
-/// blobs the library's own parse refuses.
-///
-/// Returns nil for anything but a single-signer, definite-length blob: multi-signer envelopes are
-/// outside the trust claim, and every consumer here fails closed.
+/// A single-signer detached CMS blob, navigated by hand: the library's own types are internal, and it
+/// refuses a set out of order, which `DER.parse` does not. Nil for anything else; every caller fails closed.
 internal struct CMSStructure {
-    /// `SignedData ::= SEQUENCE { version, digestAlgorithms, encapContentInfo, [0] certificates,
-    /// [1] crls, signerInfos }`. The optional fields make `signerInfos`' position vary, but it is
-    /// always last.
+    /// `SignedData ::= SEQUENCE { version, digestAlgorithms, encapContentInfo, [0] certificates OPTIONAL,
+    /// [1] crls OPTIONAL, signerInfos }`, so `signerInfos` is always last.
     static let digestAlgorithmsIndex = 1
+    static let certificatesIndex = 3
     /// `SignerInfo ::= SEQUENCE { version, sid, digestAlgorithm, [0] signedAttrs, signatureAlgorithm,
     /// signature, [1] unsignedAttrs }`.
     static let digestAlgorithmIndex = 2
@@ -87,7 +80,7 @@ internal struct CMSStructure {
             let explicitChildren = constructedChildren(of: explicitContent),
             explicitChildren.count == 1,
             let signedDataFields = constructedChildren(of: explicitChildren[0]),
-            signedDataFields.count > Self.digestAlgorithmsIndex
+            signedDataFields.count > Self.certificatesIndex
         else {
             return nil
         }
@@ -95,10 +88,8 @@ internal struct CMSStructure {
         signedDataTag = explicitChildren[0].identifier
         self.signedDataFields = signedDataFields
 
-        // The single-signer floor is load-bearing for the wire-order fallback, not just a restatement
-        // of the library's "Too many signatures": `reserialized` emits exactly one SignerInfo, so a
-        // relaxed guard would hand the library a single-signer blob and let a multi-signer envelope
-        // through. Mutation-tested.
+        // `reserialized` emits one SignerInfo, so the library could not refuse a second one: without this
+        // check a multi-signer envelope would pass.
         guard let signerInfos = signedDataFields.last, signerInfos.identifier == .set,
             let signers = constructedChildren(of: signerInfos), signers.count == 1,
             let signerInfoFields = constructedChildren(of: signers[0]),
@@ -131,6 +122,13 @@ internal struct CMSStructure {
         constructedChildren(of: signedDataFields[Self.digestAlgorithmsIndex])
     }
 
+    /// The embedded certificates as they stand on the wire, or nil when the optional field is absent.
+    var certificates: [ASN1Node]? {
+        let candidate = signedDataFields[Self.certificatesIndex]
+        guard candidate.identifier == .init(tagWithNumber: 0, tagClass: .contextSpecific) else { return nil }
+        return constructedChildren(of: candidate)
+    }
+
     /// The SignerInfo's `[0] signedAttrs`, or nil when absent - in which case the signature already
     /// covers the content directly and there is no attribute-ordering problem to recover from.
     var signedAttrsChildren: [ASN1Node]? {
@@ -141,13 +139,11 @@ internal struct CMSStructure {
         return constructedChildren(of: candidate)
     }
 
-    /// Re-serializes the blob, substituting the children of the SignedData `digestAlgorithms` SET and
-    /// of the sole SignerInfo. Every identifier is round-tripped from the parse, so a validly but
-    /// unusually tagged blob is not silently canonicalized. Nothing any signature covers is altered:
-    /// certificates are re-emitted verbatim, and `signedAttrs` is only ever dropped by a caller that
-    /// verifies over the original attribute bytes it lifted from this same parse.
+    /// Re-serializes the blob with the given parts replaced and every identifier as parsed. A caller that
+    /// drops `signedAttrs` must verify over the attribute bytes it lifted from this same parse.
     func reserialized(
         digestAlgorithms: ((inout DER.Serializer) throws -> Void)? = nil,
+        certificates: [ASN1Node]? = nil,
         signerInfo: (inout DER.Serializer) throws -> Void
     ) throws -> [UInt8] {
         var serializer = DER.Serializer()
@@ -159,6 +155,10 @@ internal struct CMSStructure {
                         if index == Self.digestAlgorithmsIndex, let digestAlgorithms {
                             try signedData.appendConstructedNode(identifier: field.identifier) { set in
                                 try digestAlgorithms(&set)
+                            }
+                        } else if index == Self.certificatesIndex, let certificates {
+                            signedData.appendConstructedNode(identifier: field.identifier) { set in
+                                for certificate in certificates { set.serialize(certificate) }
                             }
                         } else {
                             signedData.serialize(field)
@@ -176,9 +176,8 @@ internal struct CMSStructure {
     }
 }
 
-/// Serializes `AlgorithmIdentifier ::= SEQUENCE { algorithm, parameters }`. Throws rather than
-/// swallowing, so a caller that cannot re-encode leaves the blob untouched instead of emitting a
-/// malformed SEQUENCE.
+/// Serializes `AlgorithmIdentifier ::= SEQUENCE { algorithm, parameters }`. Throws, so a caller that
+/// cannot re-encode leaves the blob as it was.
 internal func serializeAlgorithmIdentifier(
     _ oid: ASN1ObjectIdentifier,
     nullParameters: Bool = true,
