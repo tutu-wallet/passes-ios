@@ -40,23 +40,13 @@ enum StoredTextBounds {
             room -= TextBounds.drawnUnits(kept)
             return kept
         }
-        let bounded = { (field: PassField) -> PassField in
+        return pass.mappingFields { field in
             let label = field.label.map { fit($0, atLeast: floor(TextBounds.drawnUnits($0))) }
             let value = fit(field.value, atLeast: field.value.isEmpty ? 0 : 1)
-            return PassField(key: field.key, label: label, value: value, textAlignment: field.textAlignment)
+            return PassField(
+                key: field.key, label: label, value: value, textAlignment: field.textAlignment,
+                valueStyle: field.valueStyle)
         }
-        let front = pass.frontFields
-        let header = front.header.map(bounded)
-        let primary = front.primary.map(bounded)
-        let secondary = front.secondary.map(bounded)
-        let auxiliary = front.auxiliary.map(bounded)
-        return Pass(
-            type: pass.type, serialNumber: pass.serialNumber, description: pass.description,
-            organizationName: pass.organizationName, expirationDate: pass.expirationDate, voided: pass.voided,
-            colors: pass.colors,
-            frontFields: PassFields(header: header, primary: primary, secondary: secondary, auxiliary: auxiliary),
-            backFields: pass.backFields.map(bounded), barcode: pass.barcode, images: pass.images,
-            locales: pass.locales)
     }
 
     /// The end of the whole characters of `text` that count no more than `units`.

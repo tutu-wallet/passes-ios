@@ -34,6 +34,14 @@ UI target) so the logic stays testable without a UI host.
 | `PassesUICore` | UI identity primitives and pass-display logic |
 | `PassesUI` | SwiftUI pass / scannable-card views |
 
+## What a parsed pass holds
+
+All five PKPASS types, with front and back fields, each value as the file writes it and its
+formatting keys, the barcode, `logoText`, a boarding pass's transit type, every locale's strings,
+and the PNG images at the root and under `<locale>.lproj/` (`Pass.pickImage` chooses one).
+`PassFront` and `PassBack` draw no pass image yet, and do not yet apply the formatting keys or
+draw `logoText` or the transit type.
+
 ## Security
 
 See [`SECURITY.md`](SECURITY.md) for the trust-claim surface every

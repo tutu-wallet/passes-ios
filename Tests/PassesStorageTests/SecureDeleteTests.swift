@@ -86,15 +86,16 @@ struct SecureDeleteTests {
         }
     }
 
-    /// A file written by the previous schema, with exactly `freePages` free pages holding `mark`.
-    func makeV8File(at url: URL, freePages: Int) async throws {
+    /// A file written by schema 8 or 9, with exactly `freePages` free pages holding `mark`.
+    func makeEarlierFile(at url: URL, version: Int = 8, freePages: Int) async throws {
         _ = try GrdbDatabaseFactory.open(at: url).close()
         let earlier = try DatabaseQueue(path: url.path)
         try await earlier.write { db in
-            try db.execute(sql: "DROP TABLE pass_archives")
+            try db.execute(sql: "DROP TABLE pass_localized_images")
+            if version < 9 { try db.execute(sql: "DROP TABLE pass_archives") }
             try db.execute(
                 sql: "DELETE FROM schema_meta WHERE key = ?", arguments: [Schema.MetaKeys.freePagesWiped])
-            try GrdbDatabaseFactory.writeVersion(db, 8)
+            try GrdbDatabaseFactory.writeVersion(db, version)
         }
         try await earlier.writeWithoutTransaction { try $0.execute(sql: "VACUUM") }
         if freePages > 0 {
@@ -117,26 +118,66 @@ struct SecureDeleteTests {
     }
 
     /// Earlier kernels deleted without wiping; the wipe overwrites every free page, whatever their number.
-    @Test(arguments: 0...8)
-    func upgradeWipesEveryFreePage(freePages: Int) async throws {
+    @Test(arguments: [8, 9], 0...8)
+    func upgradeWipesEveryFreePage(version: Int, freePages: Int) async throws {
         try await withTempDatabase { url in
-            try await makeV8File(at: url, freePages: freePages)
+            try await makeEarlierFile(at: url, version: version, freePages: freePages)
             #expect(try fileHoldsMark(url) == (freePages > 0), "the earlier behaviour must be reproduced")
 
             let upgraded = try GrdbDatabaseFactory.open(at: url)
-            // Opening only migrates; the migration itself takes a page, so one free page may be gone.
-            #expect(try fileHoldsMark(url) == (freePages > 1), "open must not wipe")
+            // The migration takes a few free pages itself, so only the largest file is sure to keep some.
+            if freePages == 8 { #expect(try fileHoldsMark(url), "open must not wipe") }
             #expect(try await !wipeRecorded(upgraded))
             #expect(wipe(upgraded))
-            #expect(try !fileHoldsMark(url))
+            // A page the migration reused can keep a fragment (SECURITY.md); no free page may.
+            #expect(try !freePagesHoldMark(url))
+            let marked = try markedBytesByPage(url)
+            #expect(marked.count <= 1)
+            #expect(marked.allSatisfy { $0 < 512 })
+            let journal = try Data(contentsOf: GrdbDatabaseFactory.journalURL(for: url))
+            let journalHoldsMark = journal.range(of: Self.mark) != nil
+            #expect(!journalHoldsMark)
             #expect(try await upgraded.read { try Int.fetchOne($0, sql: "PRAGMA secure_delete") } == 1)
             #expect(try await wipeRecorded(upgraded))
         }
     }
 
+    /// The bytes of whole marks in each page that has any.
+    private func markedBytesByPage(_ url: URL) throws -> [Int] {
+        let bytes = try Data(contentsOf: url)
+        let pageSize = Int(bytes[16]) << 8 | Int(bytes[17])
+        return stride(from: 0, to: bytes.count, by: pageSize).compactMap { start in
+            var from = start
+            var total = 0
+            while let found = bytes.range(of: Self.mark, in: from..<min(start + pageSize, bytes.count)) {
+                total += found.count
+                from = found.upperBound
+            }
+            return total == 0 ? nil : total
+        }
+    }
+
+    private func freePagesHoldMark(_ url: URL) throws -> Bool {
+        let bytes = try Data(contentsOf: url)
+        func be32(_ at: Int) -> Int { (0..<4).reduce(0) { $0 << 8 | Int(bytes[at + $1]) } }
+        let pageSize = be32(16) >> 16
+        func holds(_ page: Int) -> Bool {
+            bytes[((page - 1) * pageSize)..<(page * pageSize)].range(of: Self.mark) != nil
+        }
+        var trunk = be32(32)
+        while trunk != 0 {
+            let offset = (trunk - 1) * pageSize
+            if holds(trunk) || (0..<be32(offset + 4)).contains(where: { holds(be32(offset + 8 + 4 * $0)) }) {
+                return true
+            }
+            trunk = be32(offset)
+        }
+        return false
+    }
+
     @Test func upgradeDoesNotGrowTheFileMuch() async throws {
         try await withTempDatabase { url in
-            try await makeV8File(at: url, freePages: 8)
+            try await makeEarlierFile(at: url, freePages: 8)
             let before = try Data(contentsOf: url).count
             let upgraded = try GrdbDatabaseFactory.open(at: url)
             wipe(upgraded)
@@ -154,13 +195,14 @@ struct SecureDeleteTests {
 
     @Test func reopeningAWipedFileChangesNothing() async throws {
         try await withTempDatabase { url in
-            try await makeV8File(at: url, freePages: 4)
+            try await makeEarlierFile(at: url, freePages: 4)
             let first = try GrdbDatabaseFactory.open(at: url)
             wipe(first)
             try first.close()
             let before = try Data(contentsOf: url)
             try GrdbDatabaseFactory.open(at: url).close()
-            #expect(try Data(contentsOf: url) == before)
+            let unchanged = try Data(contentsOf: url) == before
+            #expect(unchanged)
         }
     }
 
@@ -168,7 +210,7 @@ struct SecureDeleteTests {
     /// of the list too short for a later save.
     @Test func damagedFreeListDoesNotStopTheOpen() async throws {
         try await withTempDatabase { url in
-            try await makeV8File(at: url, freePages: 60)
+            try await makeEarlierFile(at: url, freePages: 60)
             try Self.overstateTheFreeListCount(url)
 
             let queue = try GrdbDatabaseFactory.open(at: url)

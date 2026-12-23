@@ -58,7 +58,10 @@ enum GrdbPassStore {
             backFields: base.backFields,
             barcode: base.barcode,
             images: try readImages(passId: id, db),
-            locales: locales
+            locales: locales,
+            logoText: base.logoText,
+            transitType: base.transitType,
+            localizedImages: try readLocalizedImages(passId: id, db)
         )
         return StoredPass(
             id: summary.id,
@@ -125,7 +128,11 @@ enum GrdbPassStore {
                     passJson, nowEpochMs, existingId,
                 ]
             )
-            for table in [Schema.Tables.passImages, Schema.Tables.passLocales, Schema.Tables.passArchives] {
+            let children = [
+                Schema.Tables.passImages, Schema.Tables.passLocalizedImages, Schema.Tables.passLocales,
+                Schema.Tables.passArchives,
+            ]
+            for table in children {
                 try db.execute(sql: "DELETE FROM \(table) WHERE pass_id = ?", arguments: [existingId])
             }
             rowId = existingId
@@ -148,6 +155,7 @@ enum GrdbPassStore {
         }
 
         try writeImages(pass.images, passId: rowId, db)
+        try writeLocalizedImages(pass.localizedImages, passId: rowId, db)
         try writeLocales(pass.locales, passId: rowId, db)
         try db.execute(
             sql: "INSERT INTO \(Schema.Tables.passArchives) (pass_id, bytes) VALUES (?, ?)",
@@ -208,10 +216,22 @@ enum GrdbPassStore {
             sql: "SELECT role, bytes FROM \(Schema.Tables.passImages) WHERE pass_id = ?",
             arguments: [passId.value]
         ) {
-            guard let role = ImageRole(dbValue: row["role"]) else { continue }
-            out[role] = ImageBytes(bytes: row["bytes"])
+            guard let role = storedRole(row), let image = storedImage(row) else { continue }
+            out[role] = image
         }
         return out
+    }
+
+    private static func storedRole(_ row: Row) -> ImageRole? {
+        String.fromDatabaseValue(row["role"]).flatMap(ImageRole.init(dbValue:))
+    }
+
+    /// Held to the parser's rule under the default cap; nil for anything else, a wrong column type included.
+    private static func storedImage(_ row: Row) -> ImageBytes? {
+        guard let bytes = Data.fromDatabaseValue(row["bytes"]),
+            isKeptPassImage(bytes, maxPixelCount: ParserConfig.defaultMaxImagePixelCount)
+        else { return nil }
+        return ImageBytes(bytes: bytes)
     }
 
     private static func writeImages(_ images: [ImageRole: ImageBytes], passId: Int64, _ db: Database) throws {
@@ -220,6 +240,43 @@ enum GrdbPassStore {
                 sql: "INSERT INTO \(Schema.Tables.passImages) (pass_id, role, bytes) VALUES (?, ?, ?)",
                 arguments: [passId, role.dbValue, image.bytes]
             )
+        }
+    }
+
+    /// Held to the default tag and locale caps, and to `storedRole` and `storedImage`.
+    private static func readLocalizedImages(
+        passId: PassRecordId, _ db: Database
+    ) throws -> [PassLocale: [ImageRole: ImageBytes]] {
+        var out: [PassLocale: [ImageRole: ImageBytes]] = [:]
+        let rows = try Row.fetchCursor(
+            db,
+            sql: "SELECT locale_tag, role, bytes FROM \(Schema.Tables.passLocalizedImages) WHERE pass_id = ? "
+                + "ORDER BY locale_tag <> 'en', locale_tag, role",
+            arguments: [passId.value]
+        )
+        while let row = try rows.next() {
+            guard let tag = String.fromDatabaseValue(row["locale_tag"]),
+                tag.utf16.count <= ParserConfig.defaultMaxNameChars,
+                let role = storedRole(row), let image = storedImage(row)
+            else { continue }
+            let locale = PassLocale(tag)
+            guard out[locale] != nil || out.count < ParserConfig.defaultMaxLocaleCount else { continue }
+            out[locale, default: [:]][role] = image
+        }
+        return out
+    }
+
+    private static func writeLocalizedImages(
+        _ localized: [PassLocale: [ImageRole: ImageBytes]], passId: Int64, _ db: Database
+    ) throws {
+        for (locale, images) in localized {
+            for (role, image) in images {
+                try db.execute(
+                    sql: "INSERT INTO \(Schema.Tables.passLocalizedImages) (pass_id, locale_tag, role, bytes) "
+                        + "VALUES (?, ?, ?, ?)",
+                    arguments: [passId, locale.tag, role.dbValue, image.bytes]
+                )
+            }
         }
     }
 

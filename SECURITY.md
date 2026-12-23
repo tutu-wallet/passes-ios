@@ -41,7 +41,10 @@ Implementations of the public protocols in this package MUST uphold:
   pass; a `.strings` file that does not decode drops its locale and the pass
   still imports. `pass.json`'s depth and string-length limits apply to the
   UTF-8 form of the decoded text, and the JSON parser reads that same text.
-  Hashes and the signature are over each entry's bytes as shipped. An archive
+  A pass image, at the root or as `<locale>.lproj/<role>.png`, is kept only when it starts
+  with a PNG signature and header, and its declared pixel count is capped from that header;
+  any other entry under an image name is left out of the parsed pass. The parser decodes no
+  image. Hashes and the signature are over each entry's bytes as shipped. An archive
   read from a stream stops being read once it passes the size cap, whatever
   size the source declares.
 - **Bundles of archives are capped at the outer layer.** A `.pkpasses` file is a
@@ -63,23 +66,27 @@ Implementations of the public protocols in this package MUST uphold:
   on names and keys, the run limits and the link limit are fixed; the rest are `ParserConfig`
   defaults.
   - Run after `pass.json` or `.strings` is parsed or read, and before the text is compared: a
-    name over 256 UTF-16 units (serial, organisation, description, field key and label, alt
-    text, locale name); a value over 8,192 (field value, barcode message, `.strings` key or
-    value); more than 1,024 keys in one `.strings` file, or 1,048,576 units of `.strings` text
-    across locales. Each refuses the pass.
+    name over 256 UTF-16 units (serial, organisation, description, `logoText`, field key and
+    label, alt text, locale name); a value over 8,192 (field value, barcode message, `.strings`
+    key or value); more than 1,024 keys in one `.strings` file, or 1,048,576 units of `.strings`
+    text across locales. Each refuses the pass.
   - Run before the parse, on the bytes, and refusing the pass: more than 4,096 keys in
     `pass.json`; an archive entry name or JSON key over 1,024 bytes; a JSON key with more than
     30 combining marks in a row.
-  - A translated name (organisation, or a label named on a confirmation sheet) over 256 units
-    or with a line break is not used; the pass's own text is.
+  - A translated name (organisation, `logoText` looked up with `lookupName`, or a label named on
+    a confirmation sheet) over 256 units or with a line break is not used; the pass's own text is.
+  - Locales holding a `pass.strings` or an entry under an image name count together, each once,
+    towards the 64-locale limit.
+  - A field keeps only the formatting keys the parser knows, and a pass its first four distinct
+    currency codes, in field order.
   - A pass holds at most 256 fields, all its lists together; more refuses the pass.
   - The labels and values of all fields hold at most 65,536 units together, counted for the
     pass's own text and again for each locale's, a line break counting 40 and a Thai or Lao vowel
     sign am counting 4; more refuses the pass.
   - A run of more than 30 scalars that attach to the one before, or of more than 128 regional
     indicators, refuses the pass in a serial number, organisation name or field key, and is
-    shortened in every other name, label, value, alt text and `.strings` value. A barcode
-    message is left as it is.
+    shortened in every other name, label, value, alt text, `logoText` and `.strings` value. A
+    barcode message is left as it is.
   - A `.strings` entry whose key has more than 30 marks in a row is left out, and a value
     with such a run is not looked up or scanned for links. A repeated key counts towards the
     `.strings` limits each time it is read.
@@ -89,8 +96,10 @@ Implementations of the public protocols in this package MUST uphold:
     eight fields side by side in a row.
   - Storage refuses a pass whose text is over 4 MiB and holds the default limits on rows as
     they load: names and values are shortened, an over-long barcode message is emptied, a row
-    keeps its first 256 fields, values past the total are shortened, and a locale or strings
-    key over a limit is left out. The stored archive is unchanged.
+    keeps its first 256 fields and four currency codes, values past the total are shortened,
+    and a locale, localized image or strings key over a limit is left out. An image that is no
+    PNG within the pixel cap is left out. A formatting key or transit type this version does not
+    know reads as absent. The stored archive is unchanged.
 - **Barcode charsets.** An ASCII barcode message is drawn whatever charset is declared. A
   non-ASCII one declared other than UTF-8, ISO-8859-1, US-ASCII or UTF-16 is dropped at import
   and not drawn from a stored row. The code carries the declared charset's bytes, and none is
@@ -118,8 +127,11 @@ Implementations of the public protocols in this package MUST uphold:
   same type, serial number and organisation name, all chosen by the file, so any
   import, signed or not, can replace a stored pass, its status and its archive;
   the user's own label for it is kept.
-- **Deletion overwrites.** A delete or a replacement overwrites the old content
-  in the database file with zeros (`secure_delete`), in the same transaction.
+- **`nfc`, `webServiceURL` and update credentials are parsed and ignored.** So are
+  `authenticationToken`, `personalization` and `personalizationToken`. `Pass` has no field for
+  any of them, and nothing in this package makes a network request or registers a payment AID.
+- **Deletion overwrites.** A delete or a replacement, localized images included, overwrites the
+  old content in the database file with zeros (`secure_delete`), in the same transaction.
   After the first open of a database written by an earlier version, its free
   pages are overwritten once, in the background. Until that finishes, older
   content can remain; a failed run is tried again at the next open, and one

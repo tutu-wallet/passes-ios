@@ -147,9 +147,10 @@ package enum TextBounds {
         return true
     }
 
-    /// `map[raw]` for a map with ASCII keys, never reading a `raw` longer than any of them.
+    /// `map[raw]` for a map with ASCII keys, never reading a longer `raw` or taking a non-ASCII equivalent.
     package static func lookup<Value>(_ map: [String: Value], _ raw: String) -> Value? {
-        raw.utf8.count > longestLookupKey ? nil : map[raw]
+        guard raw.utf8.count <= longestLookupKey else { return nil }
+        return raw.utf8.allSatisfy { $0 < 0x80 } ? map[raw] : nil
     }
 
     private static let longestLookupKey = 32
@@ -180,28 +181,40 @@ extension Pass {
         return true
     }
 
+    /// The pass with each field replaced by `transform` of it, in drawing order.
+    package func mappingFields(_ transform: (PassField) -> PassField) -> Pass {
+        let front = frontFields
+        let header = front.header.map(transform)
+        let primary = front.primary.map(transform)
+        let secondary = front.secondary.map(transform)
+        let auxiliary = front.auxiliary.map(transform)
+        return Pass(
+            type: type, serialNumber: serialNumber, description: description, organizationName: organizationName,
+            expirationDate: expirationDate, voided: voided, colors: colors,
+            frontFields: PassFields(header: header, primary: primary, secondary: secondary, auxiliary: auxiliary),
+            backFields: backFields.map(transform), barcode: barcode, images: images, locales: locales,
+            logoText: logoText, transitType: transitType, localizedImages: localizedImages)
+    }
+
     /// Drawable strings under `TextBounds.shorteningRuns`. The barcode message, and what identifies the
     /// pass or a field (serial, organisation, keys), are as they were; import refuses long runs there.
     package func shorteningRuns() -> Pass {
         let text = TextBounds.shorteningRuns
-        let field = { (field: PassField) in
+        let fields = mappingFields { field in
             PassField(
                 key: field.key, label: field.label.map(text), value: text(field.value),
-                textAlignment: field.textAlignment)
+                textAlignment: field.textAlignment, valueStyle: field.valueStyle)
         }
         return Pass(
             type: type, serialNumber: serialNumber, description: text(description),
             organizationName: organizationName, expirationDate: expirationDate, voided: voided,
-            colors: colors,
-            frontFields: PassFields(
-                header: frontFields.header.map(field), primary: frontFields.primary.map(field),
-                secondary: frontFields.secondary.map(field), auxiliary: frontFields.auxiliary.map(field)),
-            backFields: backFields.map(field),
+            colors: colors, frontFields: fields.frontFields, backFields: fields.backFields,
             barcode: barcode.map {
                 Barcode(
                     format: $0.format, message: $0.message, messageEncoding: $0.messageEncoding,
                     altText: $0.altText.map(text))
             },
-            images: images, locales: locales)
+            images: images, locales: locales, logoText: logoText.map(text), transitType: transitType,
+            localizedImages: localizedImages)
     }
 }

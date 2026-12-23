@@ -172,7 +172,11 @@ let package = Package(
         .testTarget(
             name: "PassesStorageTests",
             dependencies: ["PassesStorage", "PassesCore"],
-            path: "Tests/PassesStorageTests"
+            path: "Tests/PassesStorageTests",
+            resources: [
+                // Rows as earlier schema versions stored them.
+                .copy("Fixtures")
+            ]
         ),
         .testTarget(
             name: "PassesUICoreTests",

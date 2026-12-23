@@ -1,7 +1,6 @@
 import Foundation
 
-/// The five PKPASS pass styles. Subtype labels (e.g. `boardingPass.transitType`) are surfaced
-/// via the localized strings rather than enumerated here, per decision-wlt-0tn-q2.
+/// The five PKPASS pass styles. A boarding pass's `transitType` is `Pass.transitType`.
 public enum PassType: Sendable, CaseIterable {
     case boardingPass
     case eventTicket
