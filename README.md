@@ -26,7 +26,7 @@ UI target) so the logic stays testable without a UI host.
 | `PassesBarcode` | Bounded barcode decode (Vision) over still images and camera frames |
 | `PassesImageDecode` | Shared header-gated bounded decode mechanism (no public product) |
 | `PassesImage` | In-process bounded image decode-and-retain (`image-decode-1`) |
-| `PassesDocument` | Sniff-and-branch document import + composite confirm seam (`image-decode-1`) |
+| `PassesDocument` | Sniff-and-branch document import, with one question before it stores, and a restore that asks nobody (`image-decode-1`) |
 | `PassesPDFCore` | Pure PDF parsing/validation and the sealed `Document` model family |
 | `PassesPDF` | PDF import and bounded rendering |
 | `PassesPDFUI` | SwiftUI document views |

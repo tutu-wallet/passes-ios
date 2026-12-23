@@ -3,10 +3,10 @@ import PassesStorage
 import Testing
 
 @testable import PassesDocument
+@testable import PassesPDF
 
-/// The magic-byte sniff (Android `ImageHeaderSniffer` mirror): every check is
-/// anchored to byte 0 — searching for the magic elsewhere would let an attacker
-/// prepend an arbitrary payload before the image data.
+/// Every check is anchored to byte 0: searching elsewhere would let an attacker prepend any payload
+/// before the image data.
 @Suite("Image header sniff")
 struct ImageHeaderSnifferTests {
 
@@ -46,11 +46,8 @@ struct ImageHeaderSnifferTests {
 @Suite("PassesDocument guards")
 struct PassesDocumentGuardTests {
 
-    /// The telemetry events carry only enums, counts and durations — no String,
-    /// no Data, no dictionary (the load-bearing PII control, mirror of the
-    /// DocumentTelemetryGuard discipline). Checked structurally via a RECURSIVE
-    /// mirror walk, so a nested struct or an associated `String` on a failure
-    /// arm is caught, not just a top-level field.
+    /// Events carry only enums, counts and durations (the PII control); the mirror walk recurses, so a
+    /// nested struct or an associated `String` is caught too.
     @Test func telemetryEventShapesCarryNoStringsOrBytes() {
         let events: [Any] = [
             ImageImportSucceededEvent(
@@ -74,9 +71,8 @@ struct PassesDocumentGuardTests {
         }
     }
 
-    /// The mirror walk types the VALUES; this scans the DECLARATIONS, so an
-    /// event gaining a `String`/`Data`/dictionary parameter — including on the
-    /// protocol methods themselves — fails even before an instance exists.
+    /// The walk above types values; this scans declarations, so a free-form parameter fails before
+    /// any instance exists.
     @Test func telemetryGuardDeclarationsCarryNoFreeFormTypes() throws {
         let file = Self.packageSources.appendingPathComponent("ImageImportTelemetryGuard.swift")
         let text = try String(contentsOf: file, encoding: .utf8)
@@ -87,17 +83,14 @@ struct PassesDocumentGuardTests {
                     !code.contains(token),
                     """
                     ImageImportTelemetryGuard.swift:\(index + 1) declares \
-                    '\(token)', a free-form carrier — a security-policy change
+                    '\(token)', a free-form carrier, a security-policy change
                     """)
             }
         }
     }
 
-    /// The §7 allowlists and caps are one keystroke from being widened at a call
-    /// site that passes a custom config; production must construct BOTH bounded
-    /// decoders with NO arguments (binding note on ios-dts.3 — the barcode lane's
-    /// config carries the wider five-container roster, the byte cap and the wait
-    /// budget). The scan RECURSES so a call site cannot escape into a subfolder.
+    /// Production constructs both bounded decoders with no arguments, so no call site can widen the
+    /// §7 allowlists or caps. The scan recurses into subfolders.
     @Test func productionConstructsBothDecodersWithNoConfigArgument() throws {
         let files = try Self.allPackageSourceFiles()
         try #require(!files.isEmpty)
@@ -130,20 +123,41 @@ struct PassesDocumentGuardTests {
         #expect(publicFactories == 1)
     }
 
-    /// The importer's `ImageFormat` and storage's `DocumentInsert.ImageFormat`
-    /// are two rosters with no compile-time link (the mapping is the consumer's
-    /// seam); adding a container to one and not the other must fail HERE, not at
-    /// the app's switch in another repo.
+    /// Compile-time witness for the importer's two entry points.
+    @Test func importerSurfaceIsImportAndRestore() {
+        typealias Persist = @Sendable (DocumentPersist) async throws -> Void
+        typealias Confirm = @Sendable (DocumentImportQuestion) async throws -> DocumentImportAnswer
+        let ask:
+            (any DocumentImporter) -> (DocumentImportSource, String, Bool, @escaping Confirm, @escaping Persist)
+                async throws -> DocumentImportResult = { importer in
+                    {
+                        try await importer.import(
+                            source: $0, displayLabel: $1, lookForCode: $2, confirm: $3, persist: $4)
+                    }
+                }
+        let restore:
+            (any DocumentImporter) -> (DocumentImportSource, String, ExpectedCode?, @escaping Persist)
+                async throws -> DocumentImportResult = { importer in
+                    { try await importer.restore(source: $0, displayLabel: $1, expectedCode: $2, persist: $3) }
+                }
+        _ = (ask, restore)
+    }
+
+    /// The importer's `ImageFormat` and storage's are two rosters with no compile-time link, so
+    /// a container added to one alone must fail here.
     @Test func imageFormatRosterMatchesStorage() {
         let importer = ImageFormat.allCases.map { "\($0)" }.sorted()
         let storage = DocumentInsert.ImageFormat.allCases.map { "\($0)" }.sorted()
         #expect(importer == storage)
     }
 
-    /// Flipping a default is a deliberate, test-breaking change (the
-    /// PublicApiSurfaceTests convention): the read ceiling matches the backends'
-    /// caps, the decode bound sits at the decoder's own output ceiling, and the
-    /// no-op guard is the silent default.
+    /// The PDF importer refuses before asking what storage would refuse after.
+    @Test func pdfRasterTotalMatchesStorage() {
+        #expect(DefaultPDFImporter.maxTotalRasterBytes == DocumentBounds.maxTotalRasterBytes)
+    }
+
+    /// Flipping a default is a deliberate, test-breaking change: the read ceiling matches the backends'
+    /// caps and the decode bound sits at the decoder's output ceiling.
     @Test func documentImportConfigDefaultsAreLocked() {
         let config = DocumentImportConfig()
         #expect(config.maxBytes == 25 * 1024 * 1024)

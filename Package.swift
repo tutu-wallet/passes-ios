@@ -2,19 +2,8 @@
 
 import PackageDescription
 
-// Mirrors `walt-passes-android`'s module split:
-//   passes-core    -> PassesCore     (entity types, importer/parser surface)
-//   passes-pdf-core -> PassesPDFCore (PDF parsing primitives)
-//   passes-pdf     -> PassesPDF      (PDF importer; depends on PassesPDFCore)
-//   passes-pdf-ui  -> PassesPDFUI    (PDF rendering UI)
-//   passes-storage -> PassesStorage  (encrypted storage + auto-backup guards)
-//   passes-barcode -> PassesBarcode  (bounded Vision barcode decode)
-//   passes-image   -> PassesImage    (bounded image decode-and-retain; PassesImageDecode beneath)
-//   passes-document -> PassesDocument (sniff-and-branch import + composite confirm seam)
-//   passes-ui-core -> PassesUICore   (shared UI primitives: ArgbColor, BidiIsolation, faceIsTinted)
-//   passes-ui      -> PassesUI       (pass list/detail UI)
-//
-// Targets are scaffold-level; the per-module ports flesh them out.
+// One target per module of `passes-android`, `passes-pdf-core` as `PassesPDFCore` and so on.
+// README.md says what each holds.
 
 let package = Package(
     name: "walt-passes-ios",
@@ -147,7 +136,7 @@ let package = Package(
             name: "PassesDocumentTests",
             // PassesStorage: the ImageFormat roster-parity guard only.
             // PassesBarcode: the integration tests' decode budget.
-            dependencies: ["PassesDocument", "PassesCore", "PassesStorage", "PassesBarcode"],
+            dependencies: ["PassesDocument", "PassesCore", "PassesStorage", "PassesBarcode", "PassesPDF"],
             path: "Tests/PassesDocumentTests"
         ),
         .testTarget(

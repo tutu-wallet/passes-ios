@@ -110,20 +110,8 @@ public struct BarcodedImageDocumentId: Sendable, Hashable, Equatable, DocumentId
     }
 }
 
-/// The composite artifact (mirror of Android `BarcodedImageDocument`, wpass-8lu;
-/// ios-dts.3): a still image plus a barcode extracted from it, ONE artifact id
-/// rendering as one wallet row — never a host-side join of two entities.
-///
-/// `barcodePayload` is the VERBATIM decoded symbol contents — untrusted text
-/// lifted out of image content; display routes it through `BidiIsolation`
-/// (binding note on ios-dts.3) and the consumer re-encodes it across
-/// symbologies with `PassesCore.BarcodeEncoder`. It was produced by the bounded
-/// in-process barcode read lane (§7; the C2 delta is recorded in
-/// `image-decode-1`). The model carries only what was FOUND — an image with no
-/// confirmed code degrades to a plain `ImageDocument`, and the degrade reason
-/// rides the persist seam (`BarcodeExtractionOutcome`), not this type.
-/// `displayLabel` is consumer-supplied, never derived from EXIF/XMP or the
-/// payload (D4).
+/// A still image and the code read from it, as one document (mirror of Android `BarcodedImageDocument`).
+/// `barcodePayload` is untrimmed, untrusted text: a view draws only the card the validator built from it.
 public struct BarcodedImageDocument: Sendable, Equatable, Document {
     public var documentId: any DocumentId { id }
 

@@ -3,51 +3,50 @@ import PassesCore
 import PassesImage
 import PassesPDFCore
 
-/// The single import entry point for user-supplied documents (mirror of Android
-/// `DocumentImporter`, wpass-8lu; §7-approved ios-dts.3). Owns the trust-claim-
-/// bearing orchestration walt-ios would otherwise reassemble: one bounded read of
-/// the source, a byte-0-anchored magic sniff, the branch to the PDF or image
-/// backend, the composite confirm seam, and the exactly-once persist hand-off.
-///
-/// `confirmBarcode` is the composite OPT-IN: nil (the default overload) means
-/// barcode extraction does not run at all — an incidental barcode in a photo is
-/// never silently turned into a composite, and a plain-image import pays zero
-/// extraction cost. When supplied, the hook fires with the decoded
-/// `(payload, format)` AFTER the image decode succeeds and BEFORE anything
-/// persists; `true` persists a composite, `false` a plain image, a
-/// `CancellationError` propagates (nothing persists), and any other throw is a
-/// decline — a confirm-UI bug cannot fail the whole import.
-///
-/// `persist` is invoked exactly once on the success path, before the `imported*`
-/// arm is constructed, and never on a rejection. `displayLabel` is forwarded
-/// verbatim and never derived from EXIF/XMP or a barcode payload (ADR 0005 D4).
+/// The single import entry point for user documents (mirror of Android `DocumentImporter`): one bounded
+/// read, a byte-0 sniff, the PDF or image backend, then one `persist` on success and none on a rejection.
 public protocol DocumentImporter: Sendable {
+    /// Asks `confirm` once, then `persist`s the answer; `lookForCode` has an image read for a code, not a PDF.
+    /// A cancellation, the task's own included, is rethrown; any other throw from either is `storageHandoffFailed`.
     func `import`(
         source: DocumentImportSource,
         displayLabel: String,
-        confirmBarcode: (@Sendable (_ payload: String, _ format: ScannableFormat) async throws -> Bool)?,
+        lookForCode: Bool,
+        confirm: @escaping @Sendable (DocumentImportQuestion) async throws -> DocumentImportAnswer,
+        persist: @escaping @Sendable (DocumentPersist) async throws -> Void
+    ) async throws -> DocumentImportResult
+
+    /// For a wallet file, asking nobody: a code is kept only where the decoder reads the payload, byte
+    /// for byte, and format of `expectedCode`; with nil none is looked for. Otherwise as `import`.
+    func restore(
+        source: DocumentImportSource,
+        displayLabel: String,
+        expectedCode: ExpectedCode?,
         persist: @escaping @Sendable (DocumentPersist) async throws -> Void
     ) async throws -> DocumentImportResult
 }
 
-extension DocumentImporter {
-    /// The composite opt-OUT shape: no hook, extraction never runs.
-    public func `import`(
-        source: DocumentImportSource,
-        displayLabel: String,
-        persist: @escaping @Sendable (DocumentPersist) async throws -> Void
-    ) async throws -> DocumentImportResult {
-        try await `import`(
-            source: source, displayLabel: displayLabel, confirmBarcode: nil, persist: persist)
+/// The code a wallet file says its image carries.
+public struct ExpectedCode: Sendable {
+    public let payload: String
+    public let format: ScannableFormat
+
+    public init(payload: String, format: ScannableFormat) {
+        self.payload = payload
+        self.format = format
     }
 }
 
-/// Closed source shape (Android's two-arm discipline; iOS arms match the sibling
-/// importers). The caller owns the source — including any security-scoped access
-/// a picker URL needs; an unreadable source folds to `unrecognized`. Over-cap
-/// sources are read bounded (`maxBytes + 1`) and rejected AT the importer as the
-/// sniffed kind's oversize arm — truncated bytes never reach a backend or
-/// `persist`.
+extension ExpectedCode: CustomStringConvertible, CustomDebugStringConvertible {
+    public var description: String {
+        "ExpectedCode(payload: <redacted \(payload.count) chars>, format: \(format))"
+    }
+
+    public var debugDescription: String { description }
+}
+
+/// The caller owns the source, security-scoped access to a picker URL included. An over-cap source is
+/// read to `maxBytes + 1` and refused by the importer, so truncated bytes never reach `persist`.
 public enum DocumentImportSource: Sendable {
     case fileURL(URL)
     case data(Data)
@@ -58,14 +57,11 @@ public struct DocumentImportConfig: Sendable {
     public var maxBytes: Int
     public var pdfConfig: PDFImportConfig
     public var imageTelemetryGuard: any ImageImportTelemetryGuard
-    /// Square output bound handed to the bounded image decode for the display
-    /// raster/thumbnail: aspect-preserving, never upscaled, and 2048 x 2048 sits
-    /// exactly at the decoder's own 4 MP output ceiling.
+    /// Square bound on the display raster: aspect kept, never upscaled, and 2048 x 2048 is the
+    /// decoder's own 4 MP ceiling.
     public var maxImageDecodePx: Int
-    /// Ceiling on how long the caller WAITS for the `.fileURL` source read (the
-    /// read itself runs off the cooperative pool — see `withSourceReadDeadline`).
-    /// A missed deadline folds to `unrecognized`. Generous next to the 5 s decode
-    /// budgets because a cold file-provider read is I/O, not codec work.
+    /// How long the caller waits for a `.fileURL` read before `sourceUnreadable`. Generous next to
+    /// the 5 s decode budgets, since a cold file-provider read is I/O.
     public var sourceReadTimeout: Duration
 
     public init(
@@ -87,39 +83,34 @@ public struct DocumentImportConfig: Sendable {
     public static let defaultSourceReadTimeout: Duration = .seconds(10)
 }
 
-/// The unified import outcome. The two reject arms REUSE each backend's own
-/// taxonomy verbatim (the wpass-bsf decision) — there is deliberately no third
-/// "document reject" enum to keep in sync; `unrecognized` and
-/// `storageHandoffFailed` are the kind-agnostic arms.
+/// The unified import outcome. The two reject arms reuse each backend's own taxonomy;
+/// the rest are kind-agnostic.
 public enum DocumentImportResult: Sendable {
     case importedPdf(PDFDocument)
     case importedImage(ImageDocument)
     case importedBarcodedImage(BarcodedImageDocument)
     case pdfRejected(DocumentRejectedKind)
     case imageRejected(ImageDecodeRejectedKind)
+    /// The source was read and is of no known kind.
     case unrecognized
+    /// The source could not be read: unreadable, not a file URL, or past the read deadline.
+    case sourceUnreadable
+    /// The source is over the size cap and is neither a PDF nor an image.
+    case oversizedUnrecognized
+    /// `confirm` or `persist` threw something other than a cancellation.
     case storageHandoffFailed
 }
 
-/// The three image containers the sniff can commit to (mirror of Android
-/// `is.walt.passes.document.ImageFormat`). `webp` is sniffed — the RIFF check
-/// stays meaningful — but the importer rejects it before any decode (the §7
-/// retained-lane allowlist is JPEG/PNG only); it remains in the vocabulary so
-/// the storage schema parity note holds.
+/// The containers the sniff can name (mirror of Android `ImageFormat`). `webp` is recognised
+/// and refused before any decode; it stays for storage schema parity.
 public enum ImageFormat: Sendable, Equatable, CaseIterable {
     case png
     case jpeg
     case webp
 }
 
-/// What the importer hands `persist` (mirror of Android `DocumentPersist`).
-/// `bytes` is always the ORIGINAL document bytes — persist them verbatim (the
-/// "persist original" half of the import contract); `thumbnailBytes` is a
-/// Walt-produced PNG: page-0 for a PDF, but on the image arms the FULL bounded
-/// display raster (up to `maxImageDecodePx` square, `DocumentInsert`'s "display
-/// raster") — not a list-cell-cheap blob. The iOS `pdf` arm additionally
-/// carries the render-once `pageRasters` (ios-dts.16), which Android does not
-/// store.
+/// What `persist` receives: the original `bytes`, a Walt-produced PNG (`thumbnailBytes`, page 0 of a
+/// PDF or the full bounded raster of an image) and, for a PDF, the render-once `pageRasters`.
 public enum DocumentPersist: Sendable, Equatable {
     case pdf(
         label: String, bytes: Data, thumbnailBytes: Data, pageCount: Int,
@@ -159,10 +150,8 @@ public enum DocumentPersist: Sendable, Equatable {
     }
 }
 
-/// Default reflection would print `barcodePayload` verbatim (a BCBP payload
-/// carries passenger name + PNR), so the ONE payload-bearing arm redacts it —
-/// a stray interpolation or log of a persist value cannot leak it (raw Mirror
-/// walks and `dump()` still can; none exist in kernel sources).
+/// Prints no payload: a BCBP payload carries passenger name and PNR. Raw Mirror walks and
+/// `dump()` still can, and no kernel source uses them.
 extension DocumentPersist: CustomStringConvertible, CustomDebugStringConvertible {
     public var description: String {
         switch self {
@@ -185,29 +174,16 @@ extension DocumentPersist: CustomStringConvertible, CustomDebugStringConvertible
     public var debugDescription: String { description }
 }
 
-/// Why an image import stayed non-composite, named at the persist seam (mirror
-/// of Android `BarcodeExtractionOutcome`, wpass-pl7.5). The arms are kept apart
-/// because they call for different copy AND different affordances:
-/// `failed(.decodeTimedOut)` is a load signal a user-initiated retry may clear,
-/// `failed(.imageTooLarge)` never will, `noCodeFound` means the decode read the
-/// image fine, and `declined` means the user already rejected the read. The
-/// kernel names the reason; the app owns the copy.
-///
-/// NOTHING here carries the decoded payload or any image bytes: a BCBP boarding
-/// pass payload carries passenger name and PNR, and
-/// `DocumentPersist.barcodedImage` is the only place a payload crosses this seam
-/// — and only after the user has confirmed it.
-///
-/// It rides the persist seam (the confirm sheet reads it there), not the stored
-/// `ImageDocument`: it describes THIS import attempt, not the artifact. Swift
-/// note: Android defaults the field to `NotAttempted` for caller ergonomics;
-/// Swift enum payloads cannot default, and the importer is the only producer,
-/// so it always passes explicitly.
+/// Why an image stayed non-composite, for this import attempt. The host owns the copy.
+/// Carries no payload: one leaves only in `CodeOffer.found` and once the code is kept.
 public enum BarcodeExtractionOutcome: Sendable, Equatable {
-    /// Nothing looked at the image (no hook supplied), so the absence of a code
-    /// is unknown, not observed — distinct from `noCodeFound`.
+    /// Nothing looked at the image (the caller did not ask, or a restore names no
+    /// code), so whether it holds one is unknown, distinct from `noCodeFound`.
     case notAttempted
     case noCodeFound
     case failed(reason: DecodeFailureReason)
+    /// A code was read that the card validator refuses or the encoder cannot draw.
+    case cannotBeDrawn
+    /// The answer left the code out, or a restore read another than the file names.
     case declined
 }

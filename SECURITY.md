@@ -11,6 +11,18 @@ Implementations of the public protocols in this package MUST uphold:
 - **Untrusted input.** Every byte that arrives at `PassParser` /
   `PDFImporter` is treated as fully untrusted. No MIME or file-extension
   branching may relax validation.
+- **One question before a document is stored.** `DocumentImporter.import`
+  asks the host once, after the document has decoded or rendered and before
+  anything is stored, with a preview made from pixels the kernel already drew
+  and, for an image, the code read from it or why there is none to offer, a
+  failed code read included. A decoded image raster is redrawn into the
+  kernel's own bitmap and is independent of the imported bytes. It
+  offers no code that the card validator refuses or the encoder cannot draw,
+  and the answer can leave the code out but not change it. `restore` is for a
+  wallet file and asks nobody: it keeps a code only where the decoder reads
+  the very payload, byte for byte, and format that the file names, one the
+  validator refuses included. The kernel cannot see whether a host that
+  answers `import` put the question to the user.
 - **Bounded work.** PDF decode and image decode are bounded. The parser caps
   archive size, entry count, entry size, nesting depth, string length,
   manifest names and the certificates in a signature before the expensive
@@ -181,6 +193,10 @@ bounds set there apply in full, with the tests a host owes. `docs/adr/passes-ui-
   - A screen that shows a pass straight after its save opens only then, only for the one pass
     that save stored, and leads only to its detail screen or out. "Saved" is said in words, never
     by a tick. An explanation control there shows at every status or not at all.
+- **The import question vouches for nothing.** The screen that puts
+  `DocumentImporter.import`'s question to the user shows a document before it
+  is stored, so before any "Pass type" row. Nothing the host draws there reads
+  as verified.
 - **Show the pass type yourself.** The code panel carries no "Created by you" caption. The
   host shows its own "Pass type" row on a detail or scan screen. Every list of its own meets the
   five conditions above, so the user has seen the class before the detail screen opens. That

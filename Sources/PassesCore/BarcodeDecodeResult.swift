@@ -30,6 +30,22 @@ public enum BarcodeDecodeResult: Sendable, Equatable {
     case decodeFailed(reason: DecodeFailureReason)
 }
 
+/// Prints no payload, which can carry a passenger's name. Raw Mirror walks and `dump()` still can.
+extension BarcodeDecodeResult: CustomStringConvertible, CustomDebugStringConvertible {
+    public var description: String {
+        switch self {
+        case .decodedBarcode(let payload, let format):
+            return "BarcodeDecodeResult.decodedBarcode(payload: <redacted \(payload.count) chars>, format: \(format))"
+        case .noBarcodeFound:
+            return "BarcodeDecodeResult.noBarcodeFound"
+        case .decodeFailed(let reason):
+            return "BarcodeDecodeResult.decodeFailed(\(reason))"
+        }
+    }
+
+    public var debugDescription: String { description }
+}
+
 /// Why a decode attempt failed, bucketed to the threat-model steps on barcode-decode-1 so
 /// telemetry can tell "we never read the file" from "the codec rejected it" from "the decoder
 /// went away." Enum (not free text) keeps the surface enumerable and the telemetry cardinality

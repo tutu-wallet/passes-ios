@@ -213,7 +213,8 @@ func makeTestImporter(
     thumbnailEncoder: any ThumbnailEncoder = StubThumbnailEncoder(),
     idGenerator: @escaping @Sendable () -> String = { "test-id" },
     now: @escaping @Sendable () -> Int64 = { 0 },
-    clockEpochMs: @escaping @Sendable () -> Int64 = { 0 }
+    clockEpochMs: @escaping @Sendable () -> Int64 = { 0 },
+    maxTotalRasterBytes: Int64 = DefaultPDFImporter.maxTotalRasterBytes
 ) -> DefaultPDFImporter {
     DefaultPDFImporter(
         config: config,
@@ -222,7 +223,8 @@ func makeTestImporter(
             thumbnailEncoder: thumbnailEncoder,
             now: now,
             idGenerator: idGenerator,
-            clockEpochMs: clockEpochMs
+            clockEpochMs: clockEpochMs,
+            maxTotalRasterBytes: maxTotalRasterBytes
         )
     )
 }

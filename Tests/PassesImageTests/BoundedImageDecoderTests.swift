@@ -196,7 +196,7 @@ struct BoundedImageDecoderTests {
 
     /// A 16-bpc source that needs no resize or rotation is still normalized to
     /// 8 bpc, so the stored raster's size is predictable from its dimensions.
-    @Test func sixteenBitSourceOnTheUntouchedPathComesOutEightBit() async throws {
+    @Test func sixteenBitSourceNeedingNoResizeComesOutEightBit() async throws {
         let png = try ImageFixtures.sixteenBitPng(width: 64, height: 48)
         let fixture = try #require(
             CGImageSourceCreateWithData(png as CFData, nil)
@@ -214,8 +214,7 @@ struct BoundedImageDecoderTests {
         #expect(raster.image.bytesPerRow * raster.image.height <= raster.widthPx * raster.heightPx * 4)
     }
 
-    /// ImageIO widens a 1-bit PNG to 8 bpc, so it stays on the untouched path
-    /// and within the same per-pixel bound.
+    /// A 1-bit PNG comes out 8 bpc and within the same per-pixel bound.
     @Test func oneBitSourceComesOutEightBitWithinTheBound() async throws {
         let png = try ImageFixtures.oneBitPng(width: 64, height: 48)
         let result = await makeDecoder().decode(

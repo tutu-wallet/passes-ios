@@ -57,35 +57,23 @@ public enum Provenance: Sendable, CaseIterable {
     case userProvided
 }
 
-/// The reasons a PDF import can be rejected, flattened to a telemetry-safe enum (no string
-/// payloads, ever - see `DocumentTelemetryGuard`). Each arm pins a specific control from
-/// ADR 0005:
-///
-///  - `oversizedAtImport` / `tooManyPages` -> D7 hard caps.
-///  - `notAPdf` -> header sniff before any decoding work; cuts off MIME-spoofing.
-///  - `encrypted` -> D6 (encrypted PDFs are rejected at import).
-///  - `rendererFailed` -> the isolated renderer service (D3) returned an error or timed out
-///    during page-count probing; we never report the underlying decoder error string.
-///  - `unsupportedAndroidVersion` -> ADR 0005 G.1 runtime gate on Android (preserved here
-///    for wire-format parity with the Android downstream binder layer). On iOS this arm is
-///    never produced by the importer; it exists so the rejection-kind enum stays a 1:1
-///    mirror of the Android source.
-///  - `encoderFailed` -> post-renderer PNG-encoding failure inside the importer. Distinct
-///    from `rendererFailed` so telemetry can tell "PDF decoder choked on this file" apart
-///    from "the device ran out of RAM during PNG encoding."
-///  - `storageHandoffFailed` -> the consumer-supplied `persist` callback threw after a
-///    successful render. Trust band is the storage layer (downstream of this module);
-///    a spike here points the consumer at storage infra rather than the renderer.
-///
-/// Reviewers should treat any future addition of a string-bearing failure arm (e.g. an
-/// "errorMessage" associated value) as a security-policy change.
+/// Why a PDF import was rejected, telemetry-safe: a string-bearing arm would be a security-policy change.
+/// Each arm pins a control of ADR 0005.
 public enum DocumentRejectedKind: Sendable, CaseIterable {
+    /// D7: the source, or its page rasters together, is over the size cap.
     case oversizedAtImport
+    /// The header sniff, before any decoding work.
     case notAPdf
+    /// D6: encrypted PDFs are rejected at import.
     case encrypted
+    /// D7: the page cap.
     case tooManyPages
+    /// The renderer failed or timed out; its error string is never reported.
     case rendererFailed
+    /// Android's runtime gate, never produced on iOS; kept so the enum mirrors Android's.
     case unsupportedAndroidVersion
+    /// PNG encoding failed after a render.
     case encoderFailed
+    /// The host's `confirm` or `persist` threw after a successful render.
     case storageHandoffFailed
 }

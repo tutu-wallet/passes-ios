@@ -27,6 +27,14 @@ struct BarcodeDecodeResultTests {
         #expect(format == .qr)
     }
 
+    @Test func noTextFormPrintsThePayload() {
+        let secret = "M1DOE/JANE       EABC123 SFOJFK"
+        let result = BarcodeDecodeResult.decodedBarcode(payload: secret, format: .pdf417)
+        for text in [String(describing: result), String(reflecting: result), "\([Optional(result)])"] {
+            #expect(!text.contains(secret))
+        }
+    }
+
     @Test func decodeFailedBucketsTheReason() {
         let result: BarcodeDecodeResult = .decodeFailed(reason: .imageTooLarge)
         guard case .decodeFailed(let reason) = result else {

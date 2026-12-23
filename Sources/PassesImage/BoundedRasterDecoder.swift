@@ -108,12 +108,7 @@ enum BoundedRasterDecoder {
         let dims = outputDims(
             srcWidth: srcWidth, srcHeight: srcHeight,
             maxWidthPx: maxWidthPx, maxHeightPx: maxHeightPx)
-        let sameSize = dims.widthPx == srcWidth && dims.heightPx == srcHeight
-        // Only 8-bpc sources are kept as-is, so raster size follows from dimensions.
-        if orientation == 1, image.bitsPerComponent == 8, sameSize {
-            return ImageRaster(
-                image: image, widthPx: srcWidth, heightPx: srcHeight, sourceAspect: aspect)
-        }
+        // Always redrawn, so the raster is the kernel's own bitmap, independent of the imported bytes.
         guard
             let context = CGContext(
                 data: nil, width: dims.widthPx, height: dims.heightPx,

@@ -3,6 +3,7 @@ import Foundation
 import ImageIO
 import PassesBarcode
 import PassesCore
+import PassesPDFCore
 import Testing
 import UniformTypeIdentifiers
 
@@ -12,11 +13,8 @@ import UniformTypeIdentifiers
 /// can outrun the production 5 s budget.
 private let generousDecodeBudget: Duration = .seconds(120)
 
-/// End-to-end through the REAL importer — real bounded image decode, real Vision
-/// barcode extraction, real PDF sniff — the iOS analogue of Android's
-/// `CompositeImportInstrumentedTest`, runnable in the normal suite because the
-/// decoders are in-process (§7). Fixtures are generated with the kernel's own
-/// `BarcodeEncoder`.
+/// End to end through the real importer: image decode, Vision extraction and PDF backend, all
+/// in process (§7). Fixtures come from the kernel's own `BarcodeEncoder`.
 @Suite("Document importer integration")
 struct DocumentImporterIntegrationTests {
 
@@ -31,8 +29,14 @@ struct DocumentImporterIntegrationTests {
         let png = try Self.qrPng(payload: "WALT-COMPOSITE-1")
         nonisolated(unsafe) var persisted: [DocumentPersist] = []
         let result = try await Self.makeImporter().import(
-            source: .data(png), displayLabel: "Loyalty",
-            confirmBarcode: { payload, _ in payload == "WALT-COMPOSITE-1" },
+            source: .data(png), displayLabel: "Loyalty", lookForCode: true,
+            confirm: { question in
+                guard case .image(_, _, _, let code) = question.content,
+                    case .found(let payload, _) = code
+                else { return DocumentImportAnswer(label: question.label, keepCode: false) }
+                return DocumentImportAnswer(
+                    label: question.label, keepCode: payload == "WALT-COMPOSITE-1")
+            },
             persist: { persisted.append($0) })
 
         guard case .importedBarcodedImage(let doc) = result else {
@@ -47,17 +51,18 @@ struct DocumentImporterIntegrationTests {
             Issue.record("expected barcodedImage persist, got \(persisted)")
             return
         }
-        #expect(bytes == png, "original bytes persist verbatim")
+        let verbatim = bytes == png
+        #expect(verbatim, "original bytes persist verbatim")
         #expect(!thumb.isEmpty, "thumbnail is a Walt-produced PNG")
         #expect(format == .png)
     }
 
-    @Test func declinedConfirmationImportsAsAPlainImage() async throws {
+    @Test func aLeftOutCodeImportsAsAPlainImage() async throws {
         let png = try Self.qrPng(payload: "DECLINE-ME")
         nonisolated(unsafe) var persisted: [DocumentPersist] = []
         let result = try await Self.makeImporter().import(
-            source: .data(png), displayLabel: "Photo",
-            confirmBarcode: { _, _ in false },
+            source: .data(png), displayLabel: "Photo", lookForCode: true,
+            confirm: { DocumentImportAnswer(label: $0.label, keepCode: false) },
             persist: { persisted.append($0) })
 
         guard case .importedImage = result else {
@@ -75,8 +80,8 @@ struct DocumentImporterIntegrationTests {
         let png = try Self.plainPng(width: 64, height: 48)
         nonisolated(unsafe) var persisted: [DocumentPersist] = []
         let result = try await Self.makeImporter().import(
-            source: .data(png), displayLabel: "Photo",
-            confirmBarcode: { _, _ in true },
+            source: .data(png), displayLabel: "Photo", lookForCode: true,
+            confirm: { DocumentImportAnswer(label: $0.label, keepCode: true) },
             persist: { persisted.append($0) })
 
         guard case .importedImage(let doc) = result else {
@@ -92,7 +97,94 @@ struct DocumentImporterIntegrationTests {
         #expect(extraction == .noCodeFound)
     }
 
+    @Test func aLargeImageIsAskedAboutWithAPreviewInsideTheBounds() async throws {
+        let png = try Self.plainPng(width: 1200, height: 3000)
+        nonisolated(unsafe) var preview: CGImage?
+        nonisolated(unsafe) var thumbnail = Data()
+        _ = try await Self.makeImporter().import(
+            source: .data(png), displayLabel: "Photo", lookForCode: false,
+            confirm: { question in
+                preview = question.preview
+                return DocumentImportAnswer(label: question.label, keepCode: false)
+            },
+            persist: { thumbnail = $0.thumbnailBytes })
+        // The bounded raster is 819 x 2048 here: already inside the box, so never enlarged.
+        #expect(preview?.width == 819)
+        #expect(preview?.height == 2048)
+        #expect(!thumbnail.isEmpty)
+    }
+
+    @Test func aSquareImageIsScaledDownForThePreviewOnly() async throws {
+        let png = try Self.plainPng(width: 2000, height: 2000)
+        nonisolated(unsafe) var preview: CGImage?
+        nonisolated(unsafe) var stored: Int?
+        _ = try await Self.makeImporter().import(
+            source: .data(png), displayLabel: "Photo", lookForCode: false,
+            confirm: { question in
+                preview = question.preview
+                return DocumentImportAnswer(label: question.label, keepCode: false)
+            },
+            persist: {
+                if case .image(_, _, _, _, let width, _, _) = $0 { stored = width }
+            })
+        #expect(preview?.width == 1536)
+        #expect(preview?.height == 1536)
+        #expect(stored == 2000)
+    }
+
+    @Test func aLandscapeImageGetsTheBoxTurnedItsWayUp() async throws {
+        let png = try Self.plainPng(width: 2000, height: 1000)
+        nonisolated(unsafe) var preview: CGImage?
+        _ = try await Self.makeImporter().import(
+            source: .data(png), displayLabel: "Photo", lookForCode: false,
+            confirm: { question in
+                preview = question.preview
+                return DocumentImportAnswer(label: question.label, keepCode: false)
+            },
+            persist: { _ in })
+        // An upright box would make it 1536 x 768.
+        #expect(preview?.width == 2000)
+        #expect(preview?.height == 1000)
+    }
+
+    /// The real PDF backend: the question carries page 0 and the answered name sticks.
+    @Test func aRealPdfIsAskedAboutWithItsFirstPage() async throws {
+        nonisolated(unsafe) var preview: CGImage?
+        nonisolated(unsafe) var labels: [String] = []
+        let result = try await Self.makeImporter().import(
+            source: .data(try Self.onePagePdf()), displayLabel: "Suggested", lookForCode: true,
+            confirm: { question in
+                preview = question.preview
+                return DocumentImportAnswer(label: "Chosen", keepCode: false)
+            },
+            persist: { labels.append($0.label) })
+        guard case .importedPdf(let doc) = result else {
+            Issue.record("expected importedPdf, got \(result)")
+            return
+        }
+        #expect(doc.displayLabel == "Chosen")
+        #expect(labels == ["Chosen"])
+        let width = try #require(preview?.width)
+        let height = try #require(preview?.height)
+        #expect(width <= DocumentPreviewBounds.shortSidePx)
+        #expect(height <= DocumentPreviewBounds.longSidePx)
+        #expect(height > width, "upright page, upright preview")
+    }
+
     // MARK: - Fixtures
+
+    static func onePagePdf() throws -> Data {
+        let out = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 300, height: 500)
+        guard let consumer = CGDataConsumer(data: out),
+            let context = CGContext(consumer: consumer, mediaBox: &box, nil)
+        else { throw FixtureUnsupported() }
+        context.beginPDFPage(nil)
+        context.fill(CGRect(x: 20, y: 20, width: 100, height: 100))
+        context.endPDFPage()
+        context.closePDF()
+        return out as Data
+    }
 
     struct FixtureUnsupported: Error {}
 
