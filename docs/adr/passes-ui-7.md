@@ -1,18 +1,23 @@
-# passes-ui-7: Colour carries no trust meaning; the wallet-row concession is withdrawn
+# passes-ui-7: Colour carries no trust meaning
 
-iOS anchor for Android's colour-system revisions to `SCANNABLE_CARD_THREAT_MODEL.md` (canonical in the Android kernel repo; iOS sources cite it by name). `passes-ui-6` anchors the list-surface and trust-boundary rows.
+iOS anchor for the colour rules in Android's [`SCANNABLE_CARD_THREAT_MODEL.md`](https://github.com/tutu-wallet/passes-android/blob/af4bdd6/docs/SCANNABLE_CARD_THREAT_MODEL.md) at `af4bdd6`, section "colour carries no trust meaning, for any class", which is canonical. `passes-ui-6` holds the rules for a host's list.
+
+It replaces an earlier rule that a pass file's `backgroundColor` is read and never rendered.
 
 ## Colour carries no trust meaning, for any class
 
-The consumer rules, paraphrasing the Android row: colour means class, nothing else; the pass file's `backgroundColor` is read, never rendered; card stock is identical in light and dark; no previews on list cards; expired washes out instead of tinting; any item is user-reassignable; no card presents as verified, and signature is stated in words, on detail.
+The colour of an item's face or pass tile has one of four sources, and none depends on signature status:
 
-So colour is decoupled from the issuer (every pkpass renders its class tint regardless of `backgroundColor`), applies to every artifact class (documents and scannables carry a tint too), and is user-reassignable per item from a seven-colour palette.
+- **Class colour.** A host may colour any item by its class and let the user reassign it. Documents and scannable cards take one like every other class.
+- **Issuer colour.** A pass tile may take the pass file's `backgroundColor`, as `PassFront` takes `Pass.colors` for its face. It is read from the file alone and is the same for a signed pass and an unsigned one. On a list it stays inside the pass tile, so a file cannot recolour the pass mark into its background or restyle host text.
+- **Palette tint.** While the host has no `backgroundColor` from the file, a pass tile may take a tint in place of its class colour, never in place of the file's colour or one the user picked. The palette is the fixed set the host draws its class and user colours from. The tint is a deterministic function of the file's `serialNumber` and `organizationName`, as the file states them before any `pass.strings` lookup, and of nothing else: no other field, nothing from the signature or certificate, no status. For any one `organizationName` it spreads passes over the palette by `serialNumber`, so no colour belongs to a claimed issuer. It counts as derived from the file and stays inside the pass tile.
+- **Expired wash.** The pass tile of an expired or voided pass may take one wash of the host's, the same for every such pass, in place of any of the others. It depends on expiry and the `voided` flag alone. The state is stated in the item's text, in host words outside the tile, never by the wash alone.
 
 **The verified-band confusion class (C1/C2) stays closed:**
 
-1. No consumer surface presents as verified. In the consumer's design, no list card of any class renders a signature affordance and no card face carries one at detail scale, so there is no verified visual for a user-created card to imitate; the kernel's `PassFront` badge is on by default and is suppressed only through the bounded `showSignatureBadge` opt-out.
-2. Signature status is stated in words, on the detail surface only. Text, not chrome, so a colour choice cannot imitate it.
-3. Colour is uniform per class by default and user-reassignable. A Bronze PDF or a Teal pkpass is a user preference, not a spoof, and nothing may be inferred from it. Colour any user can reassign cannot encode provenance even accidentally.
+1. No item colour presents as verified. No list item of any class carries a signature affordance (`passes-ui-6`, condition 1). The only colour keyed to a status is that of `PassFront`'s badge, and it stays on the badge.
+2. Signature status is stated in words, off the list: on `PassFront`'s badge, on an import surface, on a surface shown straight after a save, or in the host's row on the detail surface. Text, not chrome, so a colour cannot imitate it.
+3. No item colour attests a provenance. A class colour is a default the user can override. Any pass file can declare an issuer's colour, and a file supplies both inputs of a palette tint. Nothing may be inferred from any of them.
 
 **Kernel surface.** `ScannableCardScreen(faceTint:)` and `DocumentView(faceTint:)` let the consumer tint the card face without reimplementing these surfaces. Both are presentation-only:
 
@@ -22,19 +27,19 @@ So colour is decoupled from the issuer (every pkpass renders its class tint rega
 - The kernel stores no colour. No `ScannableCard` or `Document` model or storage column carries one; which colour an item wears is consumer state.
 - Both arms decide "is this a tint" through the shared `faceIsTinted` predicate (`PassesUICore.FaceTint`, pinned by `FaceTintTests`), so a fully transparent tint falls back to the untinted default on either arm.
 
-**Out of bounds without amending this record:** deriving a colour from signature status, verification outcome or issuer identity anywhere in the kernel; re-adding a colour field to a kernel artifact model or storage table; a `faceTint` reaching the code panel or the page render.
+**Out of bounds without amending this record:** an item colour, face tint or pass tile colour chosen or varied by signature status, verification outcome or signing identity, in the kernel or on a host's list; one chosen or varied by an identity the pass file claims, except a palette tint on that pass's own tile; a colour from a pass file, or derived from one, outside `PassFront` and that pass's tile; a colour field on the scannable card or document models or their storage tables; a `faceTint`, or any colour parameter, reaching the code panel or the page render.
 
-## Wallet-row concession: withdrawn
+## List rows: the host's own
 
-Android's C1/C2 wallet-row concession permitted `ScannableCardRowTile`, a flat label-led row for hosts interleaving scannable cards with passes and PDFs in one list, under three conditions: no signature affordance on the row, no leading strip styled as a verified-pass band, and a detail surface keeping the non-suppressible caption. The tile is deleted from `PassesUI` (with its `leadingSlot` hook) because the surface it permitted no longer exists, and a trust-reasoned surface nothing ships invites adoption on the strength of an argument for a list shape that is gone.
+An earlier concession permitted `ScannableCardRowTile`, a flat kernel row for a list that mixes the classes. It was withdrawn and the view deleted. A host's list now stands on the five conditions of `passes-ui-6`, with items of the host's own making; the kernel's row does not come back with them. A kernel list surface amends both records.
 
-The withdrawal is not a finding that the row shape was unsafe, and not a statement about colour. Reintroducing a homogeneous row register, kernel-side or by a consumer, amends this record: it must re-argue conditions 1 and 3 from the current premises. `ScannableCardTile` and its four-distinguisher contract remain the kernel's surface for hosts presenting scannable cards in their own lane.
+`ScannableCardTile` and its four-distinguisher contract are unchanged in the kernel. It draws a code, so it is no item for such a list.
 
-## List-face code render concession: dormant
+## Code on a list face: withdrawn
 
-The consumer no longer renders a code on any list face, so the `CompactCodeView` list-face concession is not exercised. It is not withdrawn: a host may render an extracted code at list scale again. Condition 1 (mechanism-only render, pinned by the `CompactCodeView` construction lock) and condition 3 (detail-surface provenance unchanged) govern for such a host; condition 2's "neutral card surface" is replaced by the class tint.
+An earlier concession let a host render a scannable card's code on its list item through `CompactCodeView`. Condition 4 of `passes-ui-6` ends it: no code is drawn on a list, from a payload or from a pass's barcode. `CompactCodeView` stays for a small preview off the list and takes only a payload, a format and a spoken description.
 
 ## Document lane (Android ADR 0005 D1.C / D1.L mirrors)
 
-- **D1.C:** documents take a class tint like every other artifact class; the class distinction is carried structurally (type glyph, eyebrow, words-on-detail trust posture), not by the absence of colour.
-- **D1.L:** consumers may render documents inline in a unified wallet list, provided documents never masquerade as passes in the model, the row carries no verified affordance, and detail-surface provenance is unchanged.
+- **D1.C:** a document takes a class colour like every other class. The class is told by the class label and the "Pass type" row, never by colour.
+- **D1.L:** a host may list documents together with the other classes under `passes-ui-6`, provided documents never masquerade as passes in the model. Its item draws no page and no thumbnail (`passes-ui-6`, condition 4).

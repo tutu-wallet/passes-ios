@@ -68,31 +68,69 @@ Implementations of the public protocols in this package MUST uphold:
 
 The kernel draws what it is asked to; these obligations stay with the host, because the
 kernel cannot see what a host draws around it. The reasoning is in the passes-android
-[scannable card threat model](https://github.com/tutu-wallet/passes-android/blob/e5248a9/docs/SCANNABLE_CARD_THREAT_MODEL.md)
-(C1, C2, Threat 4, and the signature status concession). What follows summarises it; the
-bounds set there apply in full.
+[scannable card threat model](https://github.com/tutu-wallet/passes-android/blob/af4bdd6/docs/SCANNABLE_CARD_THREAT_MODEL.md)
+(C1, C2 and the concessions under them, and Threat 4). What follows summarises it; the
+bounds set there apply in full, with the tests a host owes. `docs/adr/passes-ui-6.md` and
+`docs/adr/passes-ui-7.md` restate those for a list and for colour, and say where iOS is stricter.
 
+- **The list is the host's, on five conditions.** An archive, or any in-app view whose items
+  open their detail surfaces, is such a list.
+  1. No item carries a signature status, a verified mark or anything that varies with status.
+  2. Every user-created and document item shows its class label, never truncated, displaced or
+     covered by supplied text, and its accessibility label names the class.
+  3. Every pass item carries the host's pass mark, and no other item does. The mark depicts the
+     class and never approval, has 3:1 contrast or better, and sits in host colours on the
+     host's surface, outside the pass tile, where no supplied text reaches it. The item's
+     accessibility label names its `PassType`.
+  4. No item draws an image, a page or a code, from a pass file, a document, a payload or a
+     pass's barcode. A tile of host-fixed size and position may show the pass file's
+     `backgroundColor` or a colour of the host's, with at most a letter or a glyph. Nothing of the
+     file's colour reaches outside it, and nothing is stated by the tile alone.
+  5. Each item opens a detail surface. A pass's states its signature status in words; any other
+     item's shows the host's "Pass type" row or the kernel's own caption.
+- **Off the list, two surfaces may draw an entry's tile:** a window that asks whether to remove
+  that entry, and a confirm that lists the passes of a bundle. Conditions 1 to 4 hold there.
+  Every pass a bundle would save has a row, and the rows state no status. The host never says or
+  implies that any of them is verified or comes from the organisation it names, and draws no mark
+  of approval there. Supplied text is bidi-isolated and never covers or displaces the question or
+  its answers, and the question carries none of it.
+- **Colour carries no trust meaning.** No colour of an item, a tile or a face is chosen or varied
+  by signature status, verification outcome or signing identity, nor by an identity the file
+  claims, the palette tint in `passes-ui-7` apart.
 - **Where no signature badge shows, state the status in the kernel's words.** A host
   whose detail or import screen shows a pass without the `PassFront` badge draws the string
   `signatureStatusWords(_:locale:)` returns, whole and as one string, and maps no status to
-  words of its own. It passes the pass's own stored status (on an import screen, the one
-  parsed from the file) and the user's locale, never a locale the pass supplies or one that
-  varies with the status. The function returns text and draws nothing, so drawing it is the
-  host's. Further bounds:
+  words of its own. The same holds for a screen that shows a pass straight after its save. The
+  host passes the pass's own stored status (on an import screen, the one parsed from the file)
+  and the user's locale, never a locale the pass supplies or one that varies with the status.
+  The function returns text and draws nothing, so drawing it is the host's. Further bounds:
   - The words may sit in a collapsed Details section only where the screen draws `PassFront`
     with its badge off. A screen with a face of its own shows them in view at every status;
-    on an import screen they show without any interaction.
+    on an import screen they show without interaction or scrolling, above the face or where its
+    height cannot move them; straight after a save, always above the face.
+  - A Details section that holds them sits in the same place on every pass's detail screen, opens
+    from a control on that screen, and only the user opens or closes it. The words come first in
+    it, or straight after a "Pass type" row. Rows whose label the pass supplies sit under a host
+    heading, never above the words, and supplied text is clipped to its row. Outside the face the
+    host draws no pass image and writes nothing that reads as verified.
   - They are drawn whole and unjoined, beside no tick, shield, seal or other mark of approval,
     and never appear in a list.
   - Nothing else on the screen varies with status, and no pass is routed by status to a path
-    that states none.
+    that states none before the save. One exception, on an import screen only: a control beside
+    the words may open an explanation of them, at every unverified status or at none, and never
+    for a verified pass. The words stay whole and are read by VoiceOver on their own. The
+    explanation is the same sentence at each status that has it, takes nothing from the file,
+    and never says or implies that a pass comes from the organisation it names.
+  - A screen that shows a pass straight after its save opens only then, only for the one pass
+    that save stored, and leads only to its detail screen or out. "Saved" is said in words, never
+    by a tick. An explanation control there shows at every status or not at all.
 - **Show the pass type yourself.** The code panel carries no "Created by you" caption. The
-  host shows its own "Pass type" row on a detail or scan screen. Every list of its own, an
-  archive of the same items included, names each item's class, so the user has seen it before
-  the detail screen opens. That screen opens only from such a list or straight after creation
-  or import, never from a deep link, shortcut or widget, and any other showing of the code is
-  reached only through it. `ScannableCardView` and `ScannableCardScreen` with `.hostedTypeRow`
-  show no caption either, so the same applies beside them.
+  host shows its own "Pass type" row on a detail or scan screen. Every list of its own meets the
+  five conditions above, so the user has seen the class before the detail screen opens. That
+  screen opens only from such a list or straight after creation or import, never from a deep
+  link, shortcut or widget, and any other showing of the code is reached only through it.
+  `ScannableCardView` and `ScannableCardScreen` with `.hostedTypeRow` show no caption either, so
+  the same applies beside them.
 - **Where a code shows, draw no payload text of your own.** `ScannableCodePanel` and
   `ScannableCardScreen` read the payload back verbatim, inside bidi isolates. A host that
   shows a code draws no payload text beside it, even with `showReadback` off. This includes the
