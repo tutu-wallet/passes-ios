@@ -128,6 +128,7 @@ struct ViewConstructionSmokeTests {
         )
     }
 
+    @available(*, deprecated)
     @Test func barcodeCreateConfirmSheetConstructs() {
         _ = BarcodeCreateConfirmSheet(
             payloadKind: .url(scheme: "https", host: "x", raw: "https://x"),

@@ -76,7 +76,7 @@ enum GrdbScannableCardStore {
     private static func card(from row: Row) -> ScannableCard? {
         guard let format = ScannableFormat(dbValue: row["format"]) else { return nil }
         let rowId: Int64 = row["id"]
-        let result = ScannableCardInputValidator.validate(
+        let result = ScannableCardInputValidator.revalidateStored(
             input: ScannableCardCreateInput(payload: row["payload"], format: format, label: row["label"]),
             id: ScannableCardId(String(rowId)),
             createdAt: PassInstant(epochMillis: row["created_at_epoch_ms"])

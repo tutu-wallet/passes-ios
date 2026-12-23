@@ -1,6 +1,6 @@
 # passes-ui-7: Colour carries no trust meaning
 
-iOS anchor for the colour rules in Android's [`SCANNABLE_CARD_THREAT_MODEL.md`](https://github.com/tutu-wallet/passes-android/blob/af4bdd6/docs/SCANNABLE_CARD_THREAT_MODEL.md) at `af4bdd6`, section "colour carries no trust meaning, for any class", which is canonical. `passes-ui-6` holds the rules for a host's list.
+iOS anchor for the colour rules in Android's [`SCANNABLE_CARD_THREAT_MODEL.md`](https://github.com/tutu-wallet/passes-android/blob/1b11120/docs/SCANNABLE_CARD_THREAT_MODEL.md) at `1b11120`, section "colour carries no trust meaning, for any class", which is canonical. `passes-ui-6` holds the rules for a host's list.
 
 It replaces an earlier rule that a pass file's `backgroundColor` is read and never rendered.
 

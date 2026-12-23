@@ -360,6 +360,49 @@ struct FieldLinkScannerTests {
         #expect(FieldLinkScanner.registrableDomainOf("https://www.example.com/a") == "example.com")
     }
 
+    @Test func theHeadlineDomainIsReadFromTheHost() {
+        let links = [
+            "https://a.example/\u{0301}@b.example/login",
+            "https://a.example/\u{FE0F}@b.example/login",
+            "https://a.example?\u{0301}@b.example/",
+            "https://a.example#\u{200D}@b.example/",
+            "https://b.example@\u{0301}@a.example/",
+            "https://b.example@a.example/a",
+            "https://a.example:\u{0038}0/x",
+        ]
+        for link in links {
+            let shown = FieldLinkScanner.registrableDomainOf(link)
+            #expect(shown == nil || shown == "a.example", "\(link.debugDescription) \(shown ?? "")")
+        }
+        #expect(FieldLinkScanner.registrableDomainOf(links[0]) == "a.example")
+    }
+
+    @Test func aLinkStaysWholeWithAMarkOnItsLastLetter() {
+        let link = "https://example.com/cafe\u{0301}"
+        let spans = FieldLinkScanner.scan(link, source: source)
+        guard spans.count == 1, case .url(let intent) = spans[0].intent else {
+            Issue.record("expected one url")
+            return
+        }
+        #expect(Array(intent.url.unicodeScalars) == Array(link.unicodeScalars))
+        #expect(spans[0].endExclusive == link.utf16.count)
+    }
+
+    @Test func aLinkThatEndsInsideACharacterIsNotOffered() {
+        for text in [
+            "a@a.example\u{0301} x", "a@a.example\u{FE0F}", "+45 12 34 56 78\u{20E3}", "\u{0D4E}a@a.example",
+            "\u{0D4E}https://a.example/x",
+        ] {
+            #expect(FieldLinkScanner.scan(text, source: source).isEmpty, "\(text.debugDescription)")
+        }
+    }
+
+    @Test func thereIsNoHeadlineDomainWhereNoHostIsRead() {
+        for link in ["https://b\u{00FC}cher.example/", "https://a_b.example/", "https://a.example\\@b.example/"] {
+            #expect(FieldLinkScanner.registrableDomainOf(link) == nil, "\(link)")
+        }
+    }
+
     @Test func registrableDomainReturnsNilForNonHttpScheme() {
         #expect(FieldLinkScanner.registrableDomainOf("mailto:x@y.example") == nil)
     }

@@ -88,6 +88,6 @@ struct ScannableCardSurfaceLockTests {
         // On iOS this white margin doubles as the scan quiet zone (CoreImage
         // bakes little margin into the raster) — shrinking it risks
         // scannability, not just looks (wpass-1wu.2).
-        #expect(ScannableCardScreen.codeQuietZone == 16)
+        #expect(ScannableCardScreen.codePadding == 16)
     }
 }

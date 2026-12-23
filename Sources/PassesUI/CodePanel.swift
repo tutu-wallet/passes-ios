@@ -109,8 +109,8 @@ enum CodePanelStyle {
     static let ink = Color.black
 
     static let radius: CGFloat = 12
-    /// Quiet zone on every side of the code: CoreImage bakes little margin into the raster.
-    @MainActor static let codeInset = ScannableCardScreen.codeQuietZone
+    /// White around the code; its quiet zone in modules is in the raster.
+    @MainActor static let codeInset = ScannableCardScreen.codePadding
     static let textFoot: CGFloat = 12
     static let textInset: CGFloat = 12
     static let readbackFont = Font.system(.callout, design: .monospaced)

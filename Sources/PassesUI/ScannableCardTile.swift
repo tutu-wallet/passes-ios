@@ -2,11 +2,9 @@ import PassesCore
 import PassesUICore
 import SwiftUI
 
-/// Home-lane tile for a `ScannableCard`. Renders four redundant artifact-class
-/// distinguishers (dashed outline, leading accent band, smaller corner radius,
-/// non-suppressible "Created by you" caption) per SCANNABLE_CARD_THREAT_MODEL.md
-/// C1 / C2 so theming any single dimension flat cannot collapse the
-/// verified/unverified distinction.
+/// A tile for a `ScannableCard`, not an item for a host's list (`docs/adr/passes-ui-6.md`). Dashed
+/// outline, leading accent band, smaller corner radius and a fixed "Created by you" caption mark
+/// the class, so theming one of them flat cannot hide it.
 ///
 /// Mirror of Android's `is.walt.passes.ui.ScannableCardTile`.
 public struct ScannableCardTile: View {

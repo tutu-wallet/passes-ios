@@ -320,6 +320,47 @@ struct ScannableCardInputValidatorTests {
         #expect(card.createdAt == now)
     }
 
+    // ---- lengths are UTF-16 code units ----
+
+    @Test func theLabelCapCountsUtf16Units() {
+        let fits = String(repeating: "\u{1F600}", count: 32)
+        if case .success = validateInput(payload: "ABC", format: .code128, label: fits) {
+        } else {
+            Issue.record("32 two-unit characters fill 64")
+        }
+        let over = fits + "a"
+        guard case .invalidLabel(.tooLong(let actual, _)) = validateInput(payload: "ABC", format: .code128, label: over)
+        else {
+            Issue.record("expected .tooLong")
+            return
+        }
+        #expect(actual == 65)
+    }
+
+    @Test func thePayloadCapCountsUtf16Units() {
+        let over = "a" + String(repeating: "\u{0301}", count: 2000)
+        #expect(expectPayloadRejection(over, format: .qr) == .tooLong(actual: 2001, max: 2000))
+    }
+
+    @Test func theNumericFormatsTakeAsciiDigits() {
+        let result = validate(payload: "400638133393\u{0031}\u{0301}", format: .ean13)
+        if case .success = result { Issue.record("expected a rejection") }
+        for marked: Character in ["1\u{0301}", "1\u{FE0F}"] {
+            #expect(!ScannableFormatConstraints.isAllowedChar(format: .ean13, char: marked))
+            #expect(!ScannableFormatConstraints.isAllowedChar(format: .upcA, char: marked))
+        }
+        #expect(!ScannableFormatConstraints.isQrAlphanumericChar("\u{212A}"))
+    }
+
+    @Test func aStoredCardKeepsTheCountItWasSavedUnder() {
+        let label = String(repeating: "\u{1F600}", count: 64)
+        let payload = "a" + String(repeating: "\u{0301}", count: 2000)
+        let result = ScannableCardInputValidator.revalidateStored(
+            input: ScannableCardCreateInput(payload: payload, format: .qr, label: label), id: id, createdAt: now)
+        if case .success = result { return }
+        Issue.record("expected .success, got \(result)")
+    }
+
     // ---- helpers ----
 
     private func validate(payload: String, format: ScannableFormat) -> ScannableCardCreateResult {

@@ -93,7 +93,7 @@ public struct ScannableCardScreen: View {
         // caption (GH #102); opting in means the view manages its own a11y (image
         // hidden, caption announced), so no blanket accessibilityHidden here.
         ScannableCardView(card: card, showPayloadCaption: true)
-            .padding(Self.codeQuietZone)
+            .padding(Self.codePadding)
             .background(Self.scanCodePanel, in: RoundedRectangle(cornerRadius: Self.panelRadius))
             .environment(\.colorScheme, .light)
             .padding(Self.screenMargin)
@@ -107,7 +107,7 @@ public struct ScannableCardScreen: View {
             // The label and payload below announce this card (`nil` hides only
             // the rendered image; an encode failure keeps its label).
             ScannableCodeImage(card: card, imageDescription: nil)
-                .padding(Self.codeQuietZone)
+                .padding(Self.codePadding)
                 .background(
                     Self.scanCodePanel, in: RoundedRectangle(cornerRadius: Self.panelRadius)
                 )
@@ -163,10 +163,8 @@ public struct ScannableCardScreen: View {
         }
     }
 
-    /// White-card padding around the code. Unlike Android's ZXing, CoreImage
-    /// bakes little margin into the raster, so on iOS this white margin doubles
-    /// as the scan quiet zone as well as visual breathing room.
-    static let codeQuietZone: CGFloat = 16
+    /// White padding around the code; the scan quiet zone is in the raster.
+    static let codePadding: CGFloat = 16
 
     /// Literally white, never a theme token and never the face tint: the code
     /// is real content and must stay theme-independent and scannable in dark

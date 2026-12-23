@@ -1,6 +1,6 @@
 # passes-ui-2: EAN-13 / UPC-A / Code39 render through hand-rolled 1D encoders; QR ships UTF-8 without ECI
 
-Apple ships no CoreImage generator for EAN-13, UPC-A or Code39, so `PassesCore.OneDimensionalBarcodeEncoder` encodes them into single-row `BarcodeMatrix` values from the GS1 / AIM module patterns, with no new dependency. Shape matches what Android's ZXing renders: Code39 wide:narrow 2:1, UPC-A as the leading-zero EAN-13 symbol, quiet zones included. `BarcodeRenderer` rasterizes the row with nearest-neighbor upscale so modules stay crisp, and `CompactCodeView`'s 1D arm routes through the same encoder.
+Apple ships no CoreImage generator for EAN-13, UPC-A or Code39, so `PassesCore.OneDimensionalBarcodeEncoder` encodes them into single-row `BarcodeMatrix` values from the GS1 / AIM module patterns, with no new dependency. Shape matches what Android's ZXing renders: Code39 wide:narrow 2:1, UPC-A as the leading-zero EAN-13 symbol, quiet zones included. Where an encoder's margin is under the symbology's quiet zone (CoreImage QR, EAN-13's right side), `PassesUI` adds the white to the raster before drawing. `BarcodeRenderer` rasterizes the row with nearest-neighbor upscale so modules stay crisp, and `CompactCodeView`'s 1D arm routes through the same encoder.
 
 ## One encode entry point
 

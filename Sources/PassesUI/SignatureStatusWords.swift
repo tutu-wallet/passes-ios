@@ -34,12 +34,17 @@ let englishSignatureWords = SignatureWords(
 // Compiled in, not a string resource, so no host resource can replace a word.
 let signatureWordsByLanguage: [String: SignatureWords] = ["en": englishSignatureWords]
 
-/// The words for the language of `locale`, its tag up to the first `-` or `_` compared
-/// exactly, else English.
+/// The words for the language of `locale`, compared exactly, else English.
 func signatureWords(
     for locale: PassLocale,
     in table: [String: SignatureWords] = signatureWordsByLanguage
 ) -> SignatureWords {
-    let language = locale.tag.prefix { $0 != "-" && $0 != "_" }
-    return table[String(language)] ?? englishSignatureWords
+    table[locale.language] ?? englishSignatureWords
+}
+
+extension PassLocale {
+    /// The tag up to its first `-` or `_`, as written.
+    var language: String {
+        String(String.UnicodeScalarView(tag.unicodeScalars.prefix { $0 != "-" && $0 != "_" }))
+    }
 }

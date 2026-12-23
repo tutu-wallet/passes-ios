@@ -24,12 +24,17 @@ struct SecurityHeroTests {
         #expect(emailHostHero("support@phisher.example") == "phisher.example")
     }
 
-    @Test func emailHostHeroFallsBackToFullAddressForIllFormed() {
-        #expect(emailHostHero("not-an-email") == "not-an-email")
+    @Test func emailHostHeroIsAbsentForIllFormed() {
+        #expect(emailHostHero("not-an-email") == nil)
+    }
+
+    @Test func emailHostHeroSplitsAtTheFirstAtSign() {
+        let hero = emailHostHero("a@\u{0301}b.example@c.example") ?? ""
+        #expect(Array(hero.unicodeScalars) == Array("\u{0301}b.example@c.example".unicodeScalars))
     }
 
     @Test func emailHostHeroHandlesTrailingAt() {
-        // "@" at end has no host portion; fall back to the verbatim address.
-        #expect(emailHostHero("trailing@") == "trailing@")
+        // "@" at end has no host portion; there is none to show.
+        #expect(emailHostHero("trailing@") == nil)
     }
 }

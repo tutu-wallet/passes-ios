@@ -5,7 +5,8 @@ import SwiftUI
 
 /// Renders a PKPASS-pass `Barcode` using CoreImage native generators. Enforces
 /// a minimum on-screen size so the barcode is reliably scannable at gate
-/// distance: 240 pt for QR / Aztec; 320 x 96 pt for PDF417 / Code128.
+/// distance: 240 pt for QR / Aztec; 320 x 96 pt for PDF417 / Code128. That size
+/// includes the symbology's quiet zone, which the raster holds in modules.
 ///
 /// Mirror of Android's `is.walt.passes.ui.BarcodeView` (which uses ZXing on
 /// JVM). See `docs/adr/passes-ui-1.md` for the CoreImage substitution.
@@ -59,6 +60,7 @@ internal enum BarcodeRenderer {
         guard let ciImage = filter?.outputImage else { return nil }
         let context = CIContext()
         return context.createCGImage(ciImage, from: ciImage.extent)
+            .flatMap { addingQuietZone(to: $0, format: format.symbology) }
     }
 
     static func cgImage(payload: String, format: ScannableFormat) -> CGImage? {
@@ -68,9 +70,9 @@ internal enum BarcodeRenderer {
         // grey placeholder, 2D formats to nil.
         switch BarcodeEncoder.encode(payload: payload, format: format) {
         case .success(.image(let image)):
-            return image
+            return addingQuietZone(to: image, format: format)
         case .success(.matrix(let matrix)):
-            return cgImage(matrix: matrix)
+            return cgImage(matrix: matrix).flatMap { addingQuietZone(to: $0, format: format) }
         case .failure:
             switch format {
             case .code39, .ean13, .upcA: return placeholderCGImage()

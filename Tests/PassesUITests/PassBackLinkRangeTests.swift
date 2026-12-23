@@ -28,6 +28,13 @@ struct PassBackLinkRangeTests {
         }
     }
 
+    @Test func whatIsUnderlinedIsWhatOpens() {
+        let text = "https://example.com/cafe\u{0301} b@a.example\u{0301} c@a.example"
+        let linked = linkedRuns(text)
+        let expected = ["https://example.com/cafe\u{0301}", "c@a.example"]
+        #expect(linked.map { Array($0.text.unicodeScalars) } == expected.map { Array($0.unicodeScalars) })
+    }
+
     private struct LinkedRun: Equatable {
         let text: String
         let index: Int

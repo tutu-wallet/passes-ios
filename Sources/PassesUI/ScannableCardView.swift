@@ -7,9 +7,8 @@ import SwiftUI
 /// invalid 1D payload degrades to the clear placeholder so the surface still
 /// composes.
 ///
-/// Minimum on-screen sizes mirror `BarcodeView` so both barcode surfaces stay
-/// consistent at gate distance: 240 pt square for QR, 320 x 96 pt for the four
-/// 1D symbologies.
+/// Minimum on-screen sizes mirror `BarcodeView`: 240 pt square for QR, 320 x 96 pt for the four
+/// 1D symbologies. They include the symbology's quiet zone, which the raster holds in modules.
 ///
 /// When `showPayloadCaption` is true the encoded payload is rendered as a monospace,
 /// user-selectable caption beneath the barcode — a fallback for when a point-of-sale
@@ -72,12 +71,8 @@ struct ScannableCodeImage: View {
         }
     }
 
-    /// Applies the format's render policy. 1D symbols are stretched to the
-    /// available width at a fixed bar height rather than aspect-scaled: their
-    /// bars carry no vertical information, and preserving the raster's aspect
-    /// either overflows the viewport (`.fill`, ipass-… / ios-ra9) or collapses
-    /// the bars below scanning height (`.fit`). Same treatment `CompactCodeView`
-    /// already uses on the list surface.
+    /// Applies the format's render policy. 1D symbols are stretched to the width at a fixed bar
+    /// height: scaled by aspect they overflow the viewport (`.fill`) or get too short (`.fit`).
     @ViewBuilder
     private func codeImage(_ cgImage: CGImage) -> some View {
         let image = Image(decorative: cgImage, scale: 1, orientation: .up)

@@ -1,4 +1,5 @@
 import PassesCore
+import SwiftUI
 import Testing
 
 @testable import PassesUI
@@ -65,25 +66,118 @@ struct BarcodeCreateConfirmSheetTests {
         #expect(kind == .unknownScheme)
     }
 
-    @Test func plainTextRequiresNoConfirmation() {
-        for format: ScannableFormat in [.qr, .pdf417, .aztec] {
-            #expect(!QrPayloadKind.plainText.requiresCreateConfirmation(format: format))
+    @Test func thePanelWritesHiddenCharactersOutInsideAnIsolate() {
+        let kind = QrPayloadKind.intent(raw: "intent:\u{200B}\u{E0001}a\u{2069}b\nc\u{1F600}")
+        expectShown(kind, "\u{2068}intent:[U+200B][U+E0001]a[U+2069]b[U+000A]c\u{1F600}\u{2069}")
+    }
+
+    @Test func aBidiOverrideFromAPictureIsSpelledOutAndReordersNothing() {
+        // The underscore leaves the link no host, so the sheet draws the payload itself.
+        let kind = QrPayloadClassifier.classify("\u{202E}https://e_x.example/elpmaxe.knab//:sptth")
+        expectShown(kind, "\u{2068}[U+202E]https://e_x.example/elpmaxe.knab//:sptth\u{2069}")
+    }
+
+    // The words' rule: blanks by design are spelled; a space and an emoji's selector stay.
+    @Test func thePanelWritesOutWhatDrawsNothing() {
+        let kind = QrPayloadKind.intent(raw: "a\u{3164}b\u{2800}c\u{00A0}d e\u{2615}\u{FE0F}")
+        expectShown(kind, "\u{2068}a[U+3164]b[U+2800]c[U+00A0]d e\u{2615}\u{FE0F}\u{2069}")
+    }
+
+    @Test func aKindWithNothingToQuoteDrawsNoPanel() {
+        #expect(BarcodeCreateBody.shown(for: .magnet) == nil)
+        #expect(BarcodeCreateBody.shown(for: .wifi(ssid: nil)) == nil)
+    }
+
+    @MainActor
+    @Test func theSheetTakesAPayloadAndItsFormat() {
+        // The exact-arity reference fails to compile if any parameter is added, even a defaulted one.
+        let locked:
+            @MainActor (
+                String, ScannableFormat, any UiTelemetryGuard, @escaping () -> Void, @escaping () -> Void
+            ) -> BarcodeCreateConfirmSheet =
+                BarcodeCreateConfirmSheet.init(payload:format:telemetry:onConfirm:onCancel:)
+        _ = locked
+    }
+
+    // Source compatibility: a host built against the kind initializer still compiles.
+    @available(*, deprecated)
+    @MainActor
+    @Test func theKindInitializerKeepsItsParameters() {
+        let locked:
+            @MainActor (
+                QrPayloadKind, any UiTelemetryGuard, @escaping () -> Void, @escaping () -> Void
+            ) -> BarcodeCreateConfirmSheet =
+                BarcodeCreateConfirmSheet.init(payloadKind:telemetry:onConfirm:onCancel:)
+        _ = locked
+    }
+
+    private static let targetless = [
+        "mailto:?to=x@y.example", "sms:?addresses=+4590012345", "bitcoin:?lightning=lnbc1abc",
+        "WIFI:S:;;", "tel:", "geo: ",
+    ]
+
+    @Test func givenThePayloadTheSheetShowsTheKernelsWords() {
+        let locale = PassLocale("en")
+        let payloads =
+            Self.targetless + ["https://a.example/x", "WIFI:T:WPA;P:x;;", "magnet:?xt=urn:btih:a", "LOCKER 42"]
+        for payload in payloads {
+            for format: ScannableFormat in [.qr, .code128] {
+                let drawn = BarcodeCreateBody.words(
+                    for: QrPayloadClassifier.classify(payload), code: (payload, format), locale: locale)
+                let kernel = codeActionWords(payload, format: format, locale: locale)
+                #expect(drawn.sentence == kernel.sentence, "\(payload)")
+                #expect(drawn.quoted == kernel.quoted, "\(payload)")
+            }
         }
     }
 
-    @Test func actionablePayloadRequiresConfirmationOnEveryActionableFormat() {
-        // The C4 gate (ios-pjs.17): PDF417 and Aztec carry the same actionable URIs QR
-        // does, so the confirmation must not be QR-scoped.
-        for format: ScannableFormat in [.qr, .pdf417, .aztec] {
-            #expect(QrPayloadKind.phone(number: "+1").requiresCreateConfirmation(format: format))
+    @Test func withoutThePayloadNoPanelIsBlank() {
+        for payload in Self.targetless {
+            let drawn = BarcodeCreateBody.words(
+                for: QrPayloadClassifier.classify(payload), code: nil, locale: PassLocale("en"))
+            #expect(drawn.quoted == "Part of this code is not shown.", "\(payload)")
         }
+        #expect(
+            BarcodeCreateBody.message(for: .wifi(ssid: " "))
+                == BarcodeCreateBody.message(for: .wifi(ssid: nil)))
     }
 
-    @Test func oneDimensionalFormatsNeverConfirm() {
-        // No scanner auto-acts on a 1D symbol; a no-op sheet would train users to
-        // dismiss the real one.
-        for format: ScannableFormat in [.code128, .ean13, .upcA, .code39] {
-            #expect(!QrPayloadKind.phone(number: "+1").requiresCreateConfirmation(format: format))
+    // An unflagged code draws its words and buttons too; telemetry reports only a flagged one.
+    @MainActor
+    @Test func theSheetPaintsForAnUnflaggedCode() throws {
+        for (payload, format) in [("LOCKER 42", ScannableFormat.qr), ("tel:1", .code128)] {
+            let sheet = BarcodeCreateConfirmSheet(
+                payload: payload, format: format, telemetry: NoopUiTelemetryGuard(), onConfirm: {}, onCancel: {})
+            #expect(sheet.gateKind == nil)
+            let image = try paint(sheet)
+            #expect(image.height > 80, "\(payload) paints no sheet")
         }
+        let flagged = BarcodeCreateConfirmSheet(
+            payload: "tel:1", format: .qr, telemetry: NoopUiTelemetryGuard(), onConfirm: {}, onCancel: {})
+        #expect(flagged.gateKind == .phone)
+    }
+
+    // The painted sheet, so a body that left the payload unread fails.
+    @MainActor
+    @Test func thePayloadReachesThePaintedSheet() throws {
+        func height(_ payload: String) throws -> Int {
+            try paint(
+                BarcodeCreateConfirmSheet(
+                    payload: payload, format: .qr, telemetry: NoopUiTelemetryGuard(), onConfirm: {}, onCancel: {})
+            ).height
+        }
+        let long = "mailto:?to=" + String(repeating: "x@y.example,", count: 20)
+        #expect(try height(long) > height("mailto:x@y.example") + 40)
+    }
+
+    @MainActor
+    private func paint(_ sheet: BarcodeCreateConfirmSheet) throws -> CGImage {
+        let renderer = ImageRenderer(content: sheet.frame(width: 360))
+        return try #require(renderer.cgImage)
+    }
+
+    private func expectShown(_ kind: QrPayloadKind, _ expected: String) {
+        let shown = BarcodeCreateBody.shown(for: kind)
+        #expect(shown.map { Array($0.unicodeScalars) } == Array(expected.unicodeScalars))
     }
 }

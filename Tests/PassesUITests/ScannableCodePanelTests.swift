@@ -145,11 +145,11 @@ struct ScannableCodePanelTests {
     @Test func theCodeIsDrawnWhereEachFormatPutsIt() throws {
         // Dark-pixel box (x, y, width, height) in a 400 wide panel with the readback off.
         let expected: [ScannableFormat: CGRect] = [
-            .qr: CGRect(x: 90, y: 26, width: 220, height: 220),
+            .qr: CGRect(x: 113, y: 49, width: 174, height: 174),
             .aztec: CGRect(x: 105, y: 41, width: 190, height: 190),
             .pdf417: CGRect(x: 46, y: 22, width: 308, height: 99),
             .code128: CGRect(x: 66, y: 34, width: 268, height: 60),
-            .ean13: CGRect(x: 71, y: 16, width: 269, height: 96),
+            .ean13: CGRect(x: 70, y: 16, width: 260, height: 96),
             .upcA: CGRect(x: 65, y: 16, width: 270, height: 96),
             .code39: CGRect(x: 66, y: 16, width: 268, height: 96),
         ]
@@ -165,7 +165,7 @@ struct ScannableCodePanelTests {
     @Test func aPanelNarrowerThanTheCodeKeepsItsShape() throws {
         let qr = try Self.render(ScannableCodePanel(card: Self.card(), showReadback: false), width: 152)
         #expect(qr.height == 152)
-        #expect(Self.near(qr.darkBox, CGRect(x: 21, y: 21, width: 110, height: 110)))
+        #expect(Self.near(qr.darkBox, CGRect(x: 33, y: 33, width: 86, height: 86)))
         let bars = try Self.render(
             ScannableCodePanel(card: Self.card("WALT-1", format: .code128), showReadback: false), width: 192)
         #expect(bars.height == 80)
@@ -177,12 +177,12 @@ struct ScannableCodePanelTests {
         #expect(qr.height == 272)
     }
 
-    @Test func theQuietZoneIsSixteenOnAllFourSides() throws {
-        // A 272 wide panel is the 240 code plus 16 each side.
+    @Test func sixteenPointsSurroundTheCodesSlotOnAllFourSides() throws {
+        // A 272 wide panel is the 240 slot plus 16 each side; the raster holds four modules more.
         let panel = try Self.render(ScannableCodePanel(card: Self.card(), showReadback: false), width: 272)
         #expect(panel.height == 272)
         let box = try #require(panel.darkBox)
-        #expect(Self.near(box, CGRect(x: 26, y: 26, width: 220, height: 220)))
+        #expect(Self.near(box, CGRect(x: 49, y: 49, width: 174, height: 174)))
         for band in [
             CGRect(x: 0, y: 0, width: 272, height: 16), CGRect(x: 0, y: 256, width: 272, height: 16),
             CGRect(x: 0, y: 0, width: 16, height: 272), CGRect(x: 256, y: 0, width: 16, height: 272),
