@@ -4,27 +4,10 @@ import CoreGraphics
 import PDFKit
 import PassesPDFCore
 
-/// PDFKit-backed implementation of ``PDFRendererBinder``. The iOS analogue of
-/// Android's `PdfRendererService` + `doProbe` / `doRender`. PDFKit replaces
-/// `android.graphics.pdf.PdfRenderer`; CoreGraphics replaces the
-/// `Bitmap` -> `SharedMemory` pixel pipeline.
-///
-/// The trust-claim-bearing orchestration lives in ``DefaultPDFImporter``, which
-/// fakes ``PDFRendererBinder`` in tests so that surface stays free of PDFKit's
-/// IO. Only pixel-level facts are pinned against the real renderer here (white
-/// background, orientation). The behaviour mirrors the Android side:
-///
-///  - Page-count probe enforces `maxPages` and folds open failures onto a
-///    rejection kind.
-///  - Render dimensions and source-rect are validated before any draw call.
-///  - Encrypted PDFs are rejected as ``PassesPDFCore/DocumentRejectedKind/encrypted``.
+/// PDFKit-backed ``PDFRendererBinder``, the analogue of Android's `PdfRendererService`: page cap,
+/// encrypted files refused, dimensions and source rect validated before any draw.
 package struct PDFKitRenderer: PDFRendererBinder {
-    /// Bound on render output dimensions. 4 MP at 4 bytes/pixel is 16 MB of
-    /// pixel data, comfortably below what `CGContext` allocates on iOS. The
-    /// cap is a defence against a malicious caller asking for an arbitrarily
-    /// large bitmap; the design expectation is that the UI layer renders at
-    /// view-port resolution and never approaches this number. Mirrors
-    /// Android's `PdfRendererService.MAX_PIXELS`.
+    /// Caps a render at 4 MP (16 MB of pixels) so no caller can ask for an arbitrarily large bitmap.
     package static let maxPixels: Int64 = 4 * 1024 * 1024
 
     private let maxPages: Int
@@ -74,12 +57,19 @@ package struct PDFKitRenderer: PDFRendererBinder {
         guard let pdfPage = doc.page(at: page) else {
             return .rejected(kind: .rendererFailed)
         }
-        return rasterise(
-            page: pdfPage,
-            widthPx: widthPx,
-            heightPx: heightPx,
-            sourceRect: sourceRect
-        )
+        guard let shown = Self.shownPage(pdfPage) else {
+            return .rejected(kind: .rendererFailed)
+        }
+        // `PDFPage.document` is weak: hold the document until the page is drawn.
+        return withExtendedLifetime(doc) {
+            rasterise(
+                shown,
+                widthPx: widthPx,
+                heightPx: heightPx,
+                sourceRect: sourceRect,
+                fill: false
+            )
+        }
     }
 
     package func renderFitted(
@@ -101,8 +91,7 @@ package struct PDFKitRenderer: PDFRendererBinder {
         maxPixels: Int64,
         onPage: @Sendable (Int, RenderResult) -> Bool
     ) async {
-        // ONE parse of the untrusted bytes for the whole import pass — the reason this
-        // batch entry point exists; the per-page path re-opens the document per call.
+        // One parse of the untrusted bytes for the whole pass, the reason this batch entry exists.
         switch openForFitted(pdf: pdf, maxPixels: maxPixels) {
         case .rejected(let kind):
             _ = onPage(0, .rejected(kind: kind))
@@ -117,8 +106,7 @@ package struct PDFKitRenderer: PDFRendererBinder {
     }
 
     private enum OpenedForFitted {
-        // Qualified: PassesPDFCore exports its own `PDFDocument` domain entity, so bare
-        // type positions are ambiguous here (init-call sites resolve by overload).
+        // Qualified: PassesPDFCore also exports a `PDFDocument`.
         case ok(PDFKit.PDFDocument)
         case rejected(DocumentRejectedKind)
     }
@@ -143,39 +131,33 @@ package struct PDFKitRenderer: PDFRendererBinder {
         guard let pdfPage = doc.page(at: page) else {
             return .rejected(kind: .rendererFailed)
         }
-        // The mediaBox is attacker-controlled geometry: require positive, FINITE sides
-        // before any arithmetic (an infinite side would poison the aspect into NaN).
-        let bounds = pdfPage.bounds(for: .mediaBox)
-        guard bounds.width > 0, bounds.height > 0,
-            bounds.width.isFinite, bounds.height.isFinite
-        else {
+        guard let shown = Self.shownPage(pdfPage) else {
             return .rejected(kind: .rendererFailed)
         }
         let dims = Self.fittedDimensions(
-            pageWidth: Double(bounds.width),
-            pageHeight: Double(bounds.height),
+            pageWidth: Double(shown.size.width),
+            pageHeight: Double(shown.size.height),
             maxPixels: maxPixels
         )
         // Belt over the fit math: never hand rasterise dimensions outside the budget.
         guard Int64(dims.widthPx) * Int64(dims.heightPx) <= maxPixels else {
             return .rejected(kind: .rendererFailed)
         }
-        return rasterise(
-            page: pdfPage,
-            widthPx: dims.widthPx,
-            heightPx: dims.heightPx,
-            sourceRect: .fullPage
-        )
+        // `PDFPage.document` is weak: hold the document until the page is drawn.
+        return withExtendedLifetime(doc) {
+            rasterise(
+                shown,
+                widthPx: dims.widthPx,
+                heightPx: dims.heightPx,
+                sourceRect: .fullPage,
+                // The fit rounds to whole pixels; filling leaves no sliver of white at an edge.
+                fill: true
+            )
+        }
     }
 
-    /// Aspect-correct output dimensions filling `maxPixels` as closely as possible without
-    /// exceeding it. Pure so the fit math is testable without PDFKit.
-    ///
-    /// The inputs derive from attacker-controlled page geometry, so every Double is
-    /// clamped into `[1, maxPixels]` BEFORE the `Int` conversion (an unclamped conversion
-    /// traps on values above `Int.max`), and the width is derived from the integer budget
-    /// (`maxPixels / h`) rather than corrected by a loop — a degenerate aspect like
-    /// 1e9 : 1e-6 must cost O(1), never a per-pixel walk.
+    /// Aspect-correct dimensions within `maxPixels`. Page geometry is hostile: each side is clamped
+    /// before `Int` conversion (which traps) and width comes from the budget, never a loop (O(1)).
     package static func fittedDimensions(
         pageWidth: Double,
         pageHeight: Double,
@@ -191,23 +173,44 @@ package struct PDFKitRenderer: PDFRendererBinder {
         return (w, h)
     }
 
-    /// One side of the fit, floored into `[1, maxPixels]` with the range check done in
-    /// Double space so the `Int` conversion cannot trap.
+    /// Floored into `[1, maxPixels]` in Double space, so the `Int` conversion cannot trap.
     private static func clampToBudget(_ side: Double, maxPixels: Int64) -> Int {
         guard side.isFinite, side >= 1 else { return 1 }
         return Int(min(side, Double(maxPixels)))
     }
 
+    /// The part of a page a viewer shows, and its size in points as shown.
+    private struct ShownPage {
+        let page: PDFPage
+        let box: PDFDisplayBox
+        let size: CGSize
+        let aspect: Float
+    }
+
+    /// The one reading of a page's shape: the crop box (the media box where a crop side is under 1 pt),
+    /// turned by /Rotate. All come from the file, so sides and aspect must be finite and positive.
+    private static func shownPage(_ page: PDFPage) -> ShownPage? {
+        let crop = page.bounds(for: .cropBox)
+        let box: PDFDisplayBox = crop.width >= 1 && crop.height >= 1 ? .cropBox : .mediaBox
+        let bounds = page.bounds(for: box)
+        // PDFKit reports /Rotate as a quarter turn, and `draw` applies the same one.
+        let sideways = page.rotation % 180 != 0
+        let width = sideways ? bounds.height : bounds.width
+        let height = sideways ? bounds.width : bounds.height
+        let aspect = Float(width / height)
+        guard width > 0, height > 0, width.isFinite, height.isFinite, aspect > 0, aspect.isFinite
+        else { return nil }
+        return ShownPage(page: page, box: box, size: CGSize(width: width, height: height), aspect: aspect)
+    }
+
+    /// `.fullPage` fits the page inside the output, centred on white, unless `fill` is set.
     private func rasterise(
-        page: PDFPage,
+        _ shown: ShownPage,
         widthPx: Int,
         heightPx: Int,
-        sourceRect: RenderSourceRect
+        sourceRect: RenderSourceRect,
+        fill: Bool
     ) -> RenderResult {
-        let pageBounds = page.bounds(for: .mediaBox)
-        let pageW = Float(pageBounds.width)
-        let pageH = Float(pageBounds.height)
-        let pageAspect: Float = pageH > 0 ? pageW / pageH : 1
         let bytesPerPixel = 4
         let bytesPerRow = widthPx * bytesPerPixel
         var pixels = Data(count: bytesPerRow * heightPx)
@@ -228,31 +231,39 @@ package struct PDFKitRenderer: PDFRendererBinder {
             else {
                 return false
             }
-            // page.draw composites onto the zeroed (transparent) buffer without clearing;
-            // fill white first so implicit-white pages don't show through dark UI (GH#92).
+            // `draw` paints no background: white first, or the host's dark frame shows through.
             ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
             ctx.fill(CGRect(x: 0, y: 0, width: widthPx, height: heightPx))
-            // CGContext(data:) is y-up with row 0 at the top and PDFPage.draw targets
-            // that space, so no UIKit-style flip.
+            // CGContext is y-up, the space `draw` targets, so no UIKit-style flip.
+            let size = shown.size
             switch sourceRect {
             case .fullPage:
-                ctx.scaleBy(
-                    x: CGFloat(widthPx) / pageBounds.width,
-                    y: CGFloat(heightPx) / pageBounds.height
-                )
+                var scaleX = CGFloat(widthPx) / size.width
+                var scaleY = CGFloat(heightPx) / size.height
+                if !fill {
+                    scaleX = min(scaleX, scaleY)
+                    scaleY = scaleX
+                    ctx.translateBy(
+                        x: (CGFloat(widthPx) - size.width * scaleX) / 2,
+                        y: (CGFloat(heightPx) - size.height * scaleY) / 2
+                    )
+                }
+                ctx.scaleBy(x: scaleX, y: scaleY)
             case .subRect(let left, let top, let right, let bottom):
-                let srcLeft = CGFloat(left) * pageBounds.width
-                let srcTop = CGFloat(top) * pageBounds.height
-                let srcW = CGFloat(right - left) * pageBounds.width
-                let srcH = CGFloat(bottom - top) * pageBounds.height
+                let srcLeft = CGFloat(left) * size.width
+                let srcTop = CGFloat(top) * size.height
+                let srcW = CGFloat(right - left) * size.width
+                let srcH = CGFloat(bottom - top) * size.height
                 ctx.scaleBy(
                     x: CGFloat(widthPx) / srcW,
                     y: CGFloat(heightPx) / srcH
                 )
                 // `top` is measured from the page top; convert to the y-up bottom edge.
-                ctx.translateBy(x: -srcLeft, y: -(pageBounds.height - srcTop - srcH))
+                ctx.translateBy(x: -srcLeft, y: -(size.height - srcTop - srcH))
             }
-            page.draw(with: .mediaBox, to: ctx)
+            // `draw` turns the page and moves the box to the origin, but clips no annotation to it.
+            ctx.clip(to: CGRect(origin: .zero, size: size))
+            shown.page.draw(with: shown.box, to: ctx)
             return true
         }
         guard success else {
@@ -262,7 +273,7 @@ package struct PDFKitRenderer: PDFRendererBinder {
             pixels: pixels,
             widthPx: widthPx,
             heightPx: heightPx,
-            pageAspect: pageAspect
+            pageAspect: shown.aspect
         )
     }
 }

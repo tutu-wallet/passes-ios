@@ -89,9 +89,8 @@ public enum ProbeResult: Sendable, Equatable {
 /// expected to reconstruct the bitmap via a `CGDataProvider` of the same
 /// dimensions, mirroring Android's `Bitmap.copyPixelsFromBuffer` path.
 public enum RenderResult: Sendable, Equatable {
-    /// `pageAspect` is the page's natural width/height ratio; lets the UI
-    /// compute where inside the destination bitmap the page content lives
-    /// so zoom math can normalise against the page rect rather than the slot.
+    /// `pageAspect` is width/height of the page as a viewer shows it (crop box, `/Rotate` applied),
+    /// which places the page inside a bitmap of another shape.
     case ok(pixels: Data, widthPx: Int, heightPx: Int, pageAspect: Float)
     case rejected(kind: DocumentRejectedKind)
 }
