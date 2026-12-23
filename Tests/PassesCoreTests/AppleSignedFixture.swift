@@ -11,6 +11,10 @@ struct AppleSignedFixture {
         case tickster = "Fixtures/apple-signed-sha256-null"
     }
 
+    /// 2026-06-01 UTC, inside every fixture leaf's validity and the bundled WWDR intermediates', so
+    /// real-fixture tests keep passing as the leaves expire. See the fixture READMEs.
+    static let pinnedTime = Date(timeIntervalSince1970: 1_780_272_000)
+
     let manifest: [UInt8]
     let signature: [UInt8]
 

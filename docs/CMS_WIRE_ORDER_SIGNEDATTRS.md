@@ -26,7 +26,7 @@ fallback strips `[0] signedAttrs` from the blob and passes the attribute bytes, 
 received, as `dataBytes`. The library still locates the signer certificate, enforces its own
 `digestAlgorithmFor(signatureAlgorithm) == digestAlgorithm` cross-check, verifies the signature
 under the leaf's public key, and builds the chain through the same `Verifier` and
-`PermissivePolicy` as the strict path. No second copy of the
+`ChainPolicy` as the strict path. No second copy of the
 `appleVerified` / `selfSigned` / `certChainIncomplete` mapping exists.
 
 Rejected alternatives:

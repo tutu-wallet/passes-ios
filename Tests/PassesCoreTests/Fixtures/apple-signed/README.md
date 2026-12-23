@@ -31,10 +31,12 @@ need them.
 
 ## Shelf life
 
-The Tixly leaf's `notAfter` is **2027-02-04T10:18:41 UTC**. iOS verifies under
-`PermissivePolicy`, which drops the RFC 5280 expiry check, so the fixture stays `.appleVerified`
-after the leaf expires as long as the chain still builds to the bundled Apple Root CA. It breaks
-only if that anchor is unbundled or the embedded chain structure changes.
+The leaf's `notAfter` is **2027-02-04T10:18:41 UTC**. The parser checks chains at the current
+time, so this fixture stops being `.appleVerified` once that passes. Tests therefore verify it at
+`AppleSignedFixture.pinnedTime`, 2026-06-01 UTC, which is inside the leaf's and the bundled WWDR
+intermediates' validity periods. Do not move the pin past the earliest `notAfter` in the chain, and
+re-check it when a fixture is renewed. `SignatureVerifierTests` also pins that both fixtures are not
+`.appleVerified` after their leaves expire.
 `signature-without-intermediate` also needs the bundled WWDR G4 intermediate.
 
 ## Renewal procedure

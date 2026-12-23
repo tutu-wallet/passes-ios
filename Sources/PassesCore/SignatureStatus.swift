@@ -19,9 +19,8 @@ public enum SignatureStatus: Sendable, Equatable {
     /// trusted by Apple Wallet. This is the strongest provenance pkpass offers.
     case appleVerified
 
-    /// The signature validates against the leaf certificate present in the archive, but
-    /// intermediate certificates required to reach a known root were absent and the parser
-    /// did not perform external fetches.
+    /// The signature validates, but no chain that meets the rules reaches a known root: an issuer is
+    /// absent or not allowed to issue, or a certificate is outside its validity period.
     case certChainIncomplete
 }
 
