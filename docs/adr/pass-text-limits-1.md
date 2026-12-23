@@ -6,6 +6,8 @@ The limits and their defaults are passes-android's, except for these.
 - A JSON key or archive entry name may be 1,024 bytes.
 - A key may hold 30 combining marks in a row.
 - A translated name over 256 units, or with a line break, is not used.
+- `logoText` is a name under 256 units. Like the organisation and description, it is not part of
+  the 65,536-unit total, which bounds the text the field lists multiply.
 - A pass may hold 256 fields, all its lists together (`ParserConfig.maxFields`).
 - Their labels and values may hold 65,536 units, a line break counting 40 and a vowel sign am 4 (`ParserConfig.maxPassTextChars`).
 - An over-long run in a serial number, organisation name or field key refuses the pass.

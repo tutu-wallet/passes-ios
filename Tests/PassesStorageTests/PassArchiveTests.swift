@@ -36,7 +36,7 @@ final class PassArchiveTests {
         Pass(
             type: .generic, serialNumber: serial, description: "Desc", organizationName: "Org",
             colors: PassColors(), frontFields: PassFields(), backFields: [],
-            images: [.icon: ImageBytes(bytes: Data([1, 2, 3]))],
+            images: [.icon: ImageBytes(bytes: png())],
             locales: [PassLocale("en"): LocalizedStrings(entries: ["k": "Key"])])
     }
 

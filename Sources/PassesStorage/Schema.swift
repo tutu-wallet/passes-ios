@@ -5,7 +5,7 @@ import Foundation
 public enum Schema {
     public static let databaseName: String = "walt_passes.db"
 
-    public static let version: Int = 9
+    public static let version: Int = 10
 
     public enum Tables {
         public static let schemaMeta: String = "schema_meta"
@@ -13,6 +13,7 @@ public enum Schema {
         public static let passImages: String = "pass_images"
         public static let passLocales: String = "pass_locales"
         public static let passArchives: String = "pass_archives"
+        public static let passLocalizedImages: String = "pass_localized_images"
         public static let documents: String = "documents"
         public static let documentThumbnails: String = "document_thumbnails"
         public static let documentPageRasters: String = "document_page_rasters"
@@ -174,6 +175,20 @@ public enum Schema {
         """
     ]
 
+    /// v10: a pass's images under `<locale>.lproj/`. A table of its own, since `pass_images` is keyed by role
+    /// alone; passes stored earlier have no rows.
+    private static let v10PassLocalizedImageTable: [String] = [
+        """
+        CREATE TABLE IF NOT EXISTS pass_localized_images (
+            pass_id    INTEGER NOT NULL REFERENCES passes(id) ON DELETE CASCADE,
+            locale_tag TEXT    NOT NULL,
+            role       TEXT    NOT NULL,
+            bytes      BLOB    NOT NULL,
+            PRIMARY KEY (pass_id, locale_tag, role)
+        )
+        """
+    ]
+
     /// The DDL block that brings a fresh database to `version`. Statements are listed in
     /// dependency order (parent tables before child tables); they are executed in a
     /// single transaction by the implementation.
@@ -235,7 +250,7 @@ public enum Schema {
             )
             """,
         ] + v2DocumentTables + v4ScannableCardTables + v6PageRasterTables
-            + v7DocumentFormatColumns + v8BarcodeColumns + v9PassArchiveTable)
+            + v7DocumentFormatColumns + v8BarcodeColumns + v9PassArchiveTable + v10PassLocalizedImageTable)
 
     /// v4 -> v5 migration. Adds the nullable `user_label` column to `passes` for the
     /// user-supplied display-label override. Additive (existing rows get NULL); mirrored in
@@ -255,5 +270,6 @@ public enum Schema {
         6: v7DocumentFormatColumns,
         7: v8BarcodeColumns,
         8: v9PassArchiveTable,
+        9: v10PassLocalizedImageTable,
     ]
 }

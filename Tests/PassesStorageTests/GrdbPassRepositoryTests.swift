@@ -56,7 +56,7 @@ struct GrdbPassRepositoryTests {
             frontFields: PassFields(primary: [PassField(key: "k", label: "L", value: "V")]),
             backFields: [],
             barcode: Barcode(format: .qr, message: "hello", messageEncoding: "iso-8859-1"),
-            images: [.icon: ImageBytes(bytes: Data([1, 2, 3]))],
+            images: [.icon: ImageBytes(bytes: png())],
             locales: [PassLocale("en"): LocalizedStrings(entries: ["k": "Key"])]
         )
     }
@@ -81,7 +81,7 @@ struct GrdbPassRepositoryTests {
         #expect(stored.pass.serialNumber == "SN-1")
         #expect(stored.pass.barcode?.message == "hello")
         #expect(stored.pass.colors.foreground == ColorValue(rgb: 0x00FF00))
-        #expect(stored.pass.images[.icon]?.bytes == Data([1, 2, 3]))
+        #expect(stored.pass.images[.icon]?.bytes == png())
         #expect(stored.pass.locales[PassLocale("en")]?.entries["k"] == "Key")
         #expect(stored.signatureStatus == .selfSigned)
         #expect(stored.createdAt == PassInstant(epochMillis: 1_000))

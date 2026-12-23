@@ -42,7 +42,7 @@ extension SecureDeleteTests {
     func upgradedRepository(
         at url: URL, freePages: Int, batchPages: Int
     ) async throws -> (GrdbPassRepository, DatabaseQueue) {
-        try await makeV8File(at: url, freePages: freePages)
+        try await makeEarlierFile(at: url, freePages: freePages)
         let queue = try GrdbDatabaseFactory.open(at: url)
         let repo = try GrdbPassRepository(dbQueue: queue)
         repo.wiper.pause = 0
@@ -52,7 +52,7 @@ extension SecureDeleteTests {
 
     @Test func repositoryOpenWipesByItselfInTheBackground() async throws {
         try await withTempDatabase { url in
-            try await makeV8File(at: url, freePages: 8)
+            try await makeEarlierFile(at: url, freePages: 8)
             let repo = try #require(GrdbPassRepository.open(at: url).valueIfSuccess)
             waitForWiper(repo.wiper)
             #expect(try !fileHoldsMark(url))
@@ -69,7 +69,8 @@ extension SecureDeleteTests {
             #expect(!repo.wiper.hasStarted)
             waitForWiper(repo.wiper)
             repo.close()
-            #expect(try Data(contentsOf: url) == bytes)
+            let unchanged = try Data(contentsOf: url) == bytes
+            #expect(unchanged)
         }
     }
 
@@ -77,7 +78,7 @@ extension SecureDeleteTests {
     @Test(arguments: [0, 1, 2, 3, 4, 5, 7, 9, 12, 20])
     func stoppedRunEndsCleanOnNextOpen(stepsBeforeStop: Int) async throws {
         try await withTempDatabase { url in
-            try await makeV8File(at: url, freePages: 24)
+            try await makeEarlierFile(at: url, freePages: 24)
             let before = try Data(contentsOf: url).count
             let first = try GrdbDatabaseFactory.open(at: url)
             let wiper = FreePageWiper(queue: first)
@@ -139,7 +140,8 @@ extension SecureDeleteTests {
 
             #expect(try await wipeRecorded(queue))
             #expect(await repo.passes.map(\.id) == [kept])
-            #expect(await repo.loadArchiveBytes(id: kept) == .success(value: big(keptMark)))
+            let archiveKept = await repo.loadArchiveBytes(id: kept) == .success(value: big(keptMark))
+            #expect(archiveKept)
             #expect(try fileHoldsMark(url, keptMark))
             #expect(try !fileHoldsMark(url, goneMark))
             #expect(try !fileHoldsMark(url))
@@ -173,12 +175,12 @@ extension SecureDeleteTests {
         try await withTempDatabase { url in
             switch kind {
             case "wiped":
-                try await makeV8File(at: url, freePages: 8)
+                try await makeEarlierFile(at: url, freePages: 8)
                 let queue = try GrdbDatabaseFactory.open(at: url)
                 #expect(wipe(queue))
                 try queue.close()
             case "half-wiped":
-                try await makeV8File(at: url, freePages: 40)
+                try await makeEarlierFile(at: url, freePages: 40)
                 let queue = try GrdbDatabaseFactory.open(at: url)
                 let wiper = FreePageWiper(queue: queue)
                 wiper.pause = 0
@@ -240,7 +242,7 @@ extension SecureDeleteTests {
     /// A step of a closed repository may still hold the write lock when the file is opened again.
     @Test func openingAndClosingRepeatedlyDuringTheWipeNeverFails() async throws {
         try await withTempDatabase { url in
-            try await makeV8File(at: url, freePages: 1500)
+            try await makeEarlierFile(at: url, freePages: 1500)
             for attempt in 0..<40 {
                 guard case .success(let repo) = GrdbPassRepository.open(at: url) else {
                     Issue.record("open \(attempt) failed")

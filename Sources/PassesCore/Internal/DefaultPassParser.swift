@@ -54,8 +54,9 @@ internal struct DefaultPassParser: PassParser {
         case .ok(let p): pass = p
         }
 
+        let imageEntries = imageEntries(entries)
         let locales: [PassLocale: LocalizedStrings]
-        switch collectLocales(entries) {
+        switch collectLocales(entries, imageLocales: imageEntries.compactMap(\.locale)) {
         case .halt(let result): return result
         case .cont(let value): locales = value
         }
@@ -66,8 +67,8 @@ internal struct DefaultPassParser: PassParser {
             return limitResult(.passTextLength)
         }
 
-        let images: [ImageRole: ImageBytes]
-        switch collectImages(entries) {
+        let images: ParsedImages
+        switch collectImages(imageEntries) {
         case .halt(let result): return result
         case .cont(let value): images = value
         }
@@ -83,8 +84,11 @@ internal struct DefaultPassParser: PassParser {
             frontFields: pass.frontFields,
             backFields: pass.backFields,
             barcode: pass.barcode,
-            images: images,
-            locales: locales
+            images: images.topLevel,
+            locales: locales,
+            logoText: pass.logoText,
+            transitType: pass.transitType,
+            localizedImages: images.localized
         )
         return .success(
             ParsedPass(pass: assembled, signatureStatus: signatureStatus, archiveBytes: Data(archive)))
@@ -112,7 +116,10 @@ internal struct DefaultPassParser: PassParser {
         }
     }
 
-    private func collectLocales(_ entries: [(name: String, bytes: [UInt8])]) -> Phase<[PassLocale: LocalizedStrings]> {
+    /// `imageLocales` are the tags of locales that hold an image: the caps count them with the strings locales.
+    private func collectLocales(
+        _ entries: [(name: String, bytes: [UInt8])], imageLocales: [String]
+    ) -> Phase<[PassLocale: LocalizedStrings]> {
         // Two-pass: identify locale-bearing names so the cap fires before any .strings parsing.
         let stringsEntries = entries.compactMap { entry -> (locale: String, bytes: [UInt8])? in
             guard let locale = lprojStringsLocale(entry.name) else { return nil }
@@ -121,8 +128,13 @@ internal struct DefaultPassParser: PassParser {
         if stringsEntries.count > config.maxLocaleCount {
             return .halt(limitResult(.localeCount))
         }
-        if stringsEntries.contains(where: { $0.locale.utf16.count > config.maxNameChars }) {
+        // Lengths before the tags are hashed.
+        let tags = stringsEntries.map(\.locale) + imageLocales
+        if tags.contains(where: { $0.utf16.count > config.maxNameChars }) {
             return .halt(limitResult(.nameLength))
+        }
+        if Set(tags.map(PassLocale.init)).count > config.maxLocaleCount {
+            return .halt(limitResult(.localeCount))
         }
         // A locale whose .strings does not parse is dropped, not fatal: its bytes already passed
         // the manifest and signature checks, so only its text is lost.
@@ -138,37 +150,62 @@ internal struct DefaultPassParser: PassParser {
         return .cont(map)
     }
 
-    private func collectImages(_ entries: [(name: String, bytes: [UInt8])]) -> Phase<[ImageRole: ImageBytes]> {
-        // Pre-filter to top-level role images. Localized images (under `<locale>.lproj/`) are
-        // silently dropped - the renderer consumes only the top-level role images today.
-        var map: [ImageRole: ImageBytes] = [:]
-        for entry in entries {
-            guard let role = topLevelImageRole(entry.name) else { continue }
-            if let limitTrip = pngPixelLimitFailure(entry.bytes) {
-                return .halt(limitTrip)
+    /// An entry under an image name that is not a PNG is left out, not fatal: its bytes already passed the
+    /// manifest check. A PNG over the pixel cap fails the pass.
+    private func collectImages(_ candidates: [ImageEntry]) -> Phase<ParsedImages> {
+        var images = ParsedImages()
+        for entry in candidates {
+            guard let dimensions = readPngDimensions(entry.bytes) else { continue }
+            if dimensions.exceeds(pixelCount: config.maxImagePixelCount) {
+                return .halt(limitResult(.imagePixelCount))
             }
-            map[role] = ImageBytes(bytes: Data(entry.bytes))
+            let bytes = ImageBytes(bytes: Data(entry.bytes))
+            if let locale = entry.locale {
+                images.localized[PassLocale(locale), default: [:]][entry.role] = bytes
+            } else {
+                images.topLevel[entry.role] = bytes
+            }
         }
-        return .cont(map)
+        return .cont(images)
     }
+}
 
-    private func topLevelImageRole(_ name: String) -> ImageRole? {
-        let isTopLevelPng = !name.contains("/") && name.lowercased().hasSuffix(pngExtension)
-        return isTopLevelPng ? roleByBasename[name.lowercased()] : nil
-    }
+/// An archive entry under a pass image name; `locale` is nil for one at the root.
+private struct ImageEntry {
+    let locale: String?
+    let role: ImageRole
+    let bytes: [UInt8]
+}
 
-    private func pngPixelLimitFailure(_ bytes: [UInt8]) -> ParseResult? {
-        // A PNG whose IHDR is unreadable skips the pixel cap rather than being treated as
-        // malformed: the bytes are inert here and per-entry size is already bounded upstream.
-        guard let dim = readPngDimensions(bytes) else { return nil }
-        let limit = Int64(config.maxImagePixelCount)
-        // Axis pre-check rules out signed-Int64 overflow on width*height: if either axis already
-        // exceeds the cap the product does too; otherwise both are <= limit and the product fits.
-        let exceedsAxis = dim.width > limit || dim.height > limit
-        let exceedsProduct = !exceedsAxis && dim.width * dim.height > limit
-        guard exceedsAxis || exceedsProduct else { return nil }
-        return limitResult(.imagePixelCount)
+/// Kept images, top-level and per locale.
+private struct ParsedImages {
+    var topLevel: [ImageRole: ImageBytes] = [:]
+    var localized: [PassLocale: [ImageRole: ImageBytes]] = [:]
+}
+
+/// The entries named `<role>.png` at the root or `<locale>.lproj/<role>.png` one directory down, the basename
+/// in any ASCII case, so U+212A does not pass for `k`. Every other name is ignored.
+private func imageEntries(_ entries: [(name: String, bytes: [UInt8])]) -> [ImageEntry] {
+    entries.compactMap { entry in
+        let parts = entry.name.utf8.split(separator: slash, omittingEmptySubsequences: false)
+        guard parts.count <= 2, let basename = parts.last,
+            let role = TextBounds.lookup(roleByBasename, asciiLowercased(basename))
+        else { return nil }
+        if parts.count == 1 { return ImageEntry(locale: nil, role: role, bytes: entry.bytes) }
+        guard let locale = droppingSuffix(lprojDirectorySuffix, from: parts[0]) else { return nil }
+        return ImageEntry(locale: locale, role: role, bytes: entry.bytes)
     }
+}
+
+private func asciiLowercased(_ bytes: some Collection<UInt8>) -> String {
+    utf8String(bytes.map { (0x41...0x5A).contains($0) ? $0 | 0x20 : $0 })
+}
+
+/// `bytes` without `suffix`, if it ends with it byte for byte and something is left.
+private func droppingSuffix(_ suffix: String, from bytes: some BidirectionalCollection<UInt8>) -> String? {
+    let length = bytes.count - suffix.utf8.count
+    guard length > 0, bytes.suffix(suffix.utf8.count).elementsEqual(suffix.utf8) else { return nil }
+    return utf8String(bytes.prefix(length))
 }
 
 /// Continuation outcome of a pipeline stage that can short-circuit with a pre-baked `ParseResult`.
@@ -219,9 +256,9 @@ private func stringsFailureHaltOrNil(_ failure: StringsFailure) -> ParseResult? 
 private func lprojStringsLocale(_ name: String) -> String? {
     // A valid PKPASS keeps locale dirs at the archive root, so the locale segment must be
     // non-empty and slash-free. Path traversal is already rejected upstream.
-    guard name.hasSuffix(lprojStringsSuffix) else { return nil }
-    let locale = String(name.dropLast(lprojStringsSuffix.count))
-    return (locale.isEmpty || locale.contains("/")) ? nil : locale
+    guard let locale = droppingSuffix(lprojStringsSuffix, from: name.utf8), !locale.utf8.contains(slash)
+    else { return nil }
+    return locale
 }
 
 private let roleByBasename: [String: ImageRole] = [
@@ -245,5 +282,6 @@ private let roleByBasename: [String: ImageRole] = [
     "footer@3x.png": .footerSuperRetina,
 ]
 
-private let pngExtension = ".png"
+private let slash = UInt8(ascii: "/")
+private let lprojDirectorySuffix = ".lproj"
 private let lprojStringsSuffix = ".lproj/pass.strings"

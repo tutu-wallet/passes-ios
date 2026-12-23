@@ -7,45 +7,27 @@ import Foundation
 internal struct PngDimensions: Equatable {
     let width: Int64
     let height: Int64
+
+    /// Divided rather than multiplied, which cannot overflow.
+    func exceeds(pixelCount: Int) -> Bool { width > Int64(pixelCount) / height }
 }
 
-/// Reads the IHDR chunk of a PNG to recover its declared canvas dimensions. Used only by the
-/// image-pixel-count guard in the parser-glue layer: PKPASS images are PNG-only, and the cap
-/// that matters there is "renderer memory after decompression," not the on-disk byte size the
-/// extractor already bounds.
-///
-/// Returns `nil` for any input that does not begin with the PNG 8-byte signature followed by an
-/// IHDR chunk type at the documented offset, or whose declared dimensions are non-positive. The
-/// glue layer treats `nil` as "skip the pixel cap for this entry" - a malformed PNG is upstream
-/// content the parser does not pretend to validate past the resource-bound; the renderer will
-/// surface its own decode failure.
-///
-/// Byte-level rather than a CoreGraphics decode: a real decode would materialize the full pixel
-/// array before the cap could fire, exactly the failure mode the cap exists to prevent. The
-/// IHDR-only read pulls 24 bytes regardless of declared dimensions.
+/// Whether these bytes may be a pass image: a PNG header declaring at most `maxPixelCount` pixels.
+package func isKeptPassImage(_ bytes: Data, maxPixelCount: Int) -> Bool {
+    guard let dimensions = readPngDimensions([UInt8](bytes.prefix(pngHeaderLength))) else { return false }
+    return !dimensions.exceeds(pixelCount: maxPixelCount)
+}
+
+/// Reads the PNG signature and a 13-byte IHDR chunk from the first 29 bytes, decoding nothing.
+/// `nil` for bytes that do not start with both, or that declare a zero side.
 internal func readPngDimensions(_ bytes: [UInt8]) -> PngDimensions? {
-    let structurallyAPng =
-        bytes.count >= pngHeaderPlusIhdrLength
-        && hasPngSignature(bytes)
-        && isIhdrChunkType(bytes)
-    guard structurallyAPng else { return nil }
+    let startsAsPng =
+        bytes.count >= pngHeaderLength && bytes.starts(with: pngSignature)
+        && bytes[pngSignature.count..<ihdrWidthOffset].elementsEqual(ihdrStart)
+    guard startsAsPng else { return nil }
     let width = readU32BigEndian(bytes, ihdrWidthOffset)
     let height = readU32BigEndian(bytes, ihdrHeightOffset)
-    return (width <= 0 || height <= 0) ? nil : PngDimensions(width: width, height: height)
-}
-
-private func hasPngSignature(_ bytes: [UInt8]) -> Bool {
-    for i in pngSignature.indices where bytes[i] != pngSignature[i] {
-        return false
-    }
-    return true
-}
-
-private func isIhdrChunkType(_ bytes: [UInt8]) -> Bool {
-    bytes[ihdrTypeOffset] == UInt8(ascii: "I")
-        && bytes[ihdrTypeOffset + 1] == UInt8(ascii: "H")
-        && bytes[ihdrTypeOffset + 2] == UInt8(ascii: "D")
-        && bytes[ihdrTypeOffset + 3] == UInt8(ascii: "R")
+    return (width == 0 || height == 0) ? nil : PngDimensions(width: width, height: height)
 }
 
 private func readU32BigEndian(_ b: [UInt8], _ off: Int) -> Int64 {
@@ -57,7 +39,8 @@ private func readU32BigEndian(_ b: [UInt8], _ off: Int) -> Int64 {
 }
 
 private let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
-private let ihdrTypeOffset = 12
+// The chunk's length, always 13, then its type.
+private let ihdrStart: [UInt8] = [0, 0, 0, 13] + Array("IHDR".utf8)
 private let ihdrWidthOffset = 16
 private let ihdrHeightOffset = 20
-private let pngHeaderPlusIhdrLength = 24
+private let pngHeaderLength = 29

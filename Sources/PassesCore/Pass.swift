@@ -21,6 +21,12 @@ public struct Pass: Sendable, Equatable {
     public let barcode: Barcode?
     public let images: [ImageRole: ImageBytes]
     public let locales: [PassLocale: LocalizedStrings]
+    /// The `logoText` as the file states it; look it up with `lookupName`, which holds a translation to the limit.
+    public let logoText: String?
+    /// Set on a boarding pass only, where a missing or unknown value reads as `generic`.
+    public let transitType: TransitType?
+    /// The images under `<locale>.lproj/`; `pickImage` chooses among these and `images`.
+    public let localizedImages: [PassLocale: [ImageRole: ImageBytes]]
 
     public init(
         type: PassType,
@@ -34,7 +40,10 @@ public struct Pass: Sendable, Equatable {
         backFields: [PassField],
         barcode: Barcode? = nil,
         images: [ImageRole: ImageBytes] = [:],
-        locales: [PassLocale: LocalizedStrings] = [:]
+        locales: [PassLocale: LocalizedStrings] = [:],
+        logoText: String? = nil,
+        transitType: TransitType? = nil,
+        localizedImages: [PassLocale: [ImageRole: ImageBytes]] = [:]
     ) {
         self.type = type
         self.serialNumber = serialNumber
@@ -48,7 +57,19 @@ public struct Pass: Sendable, Equatable {
         self.barcode = barcode
         self.images = images
         self.locales = locales
+        self.logoText = logoText
+        self.transitType = transitType
+        self.localizedImages = localizedImages
     }
+}
+
+/// What a boarding pass is for. `generic` also stands for a missing or unknown value.
+public enum TransitType: Sendable, CaseIterable {
+    case air
+    case boat
+    case bus
+    case train
+    case generic
 }
 
 /// Wrapper around the raw bytes of a single pass image. Exists so the surrounding `Pass`
@@ -112,22 +133,26 @@ public struct PassFields: Sendable, Equatable {
     }
 }
 
+/// One field as the file states it. A JSON number's `value` is its text as written: `12.50` stays `12.50`.
 public struct PassField: Sendable, Equatable {
     public let key: String
     public let label: String?
     public let value: String
     public let textAlignment: TextAlignment
+    public let valueStyle: FieldValueStyle
 
     public init(
         key: String,
         label: String? = nil,
         value: String,
-        textAlignment: TextAlignment = .natural
+        textAlignment: TextAlignment = .natural,
+        valueStyle: FieldValueStyle = .none
     ) {
         self.key = key
         self.label = label
         self.value = value
         self.textAlignment = textAlignment
+        self.valueStyle = valueStyle
     }
 }
 
@@ -167,6 +192,16 @@ public enum BarcodeFormat: Sendable, CaseIterable {
     case code128
 }
 
+/// The six pictures a pass can carry. Each comes in up to three resolutions, one `ImageRole` apiece.
+public enum ImageKind: Sendable, Hashable, CaseIterable {
+    case logo
+    case icon
+    case strip
+    case background
+    case thumbnail
+    case footer
+}
+
 /// The asset roles PKPASS recognises. `retina` and `superRetina` are the @2x / @3x variants;
 /// the parser preserves whichever variants the archive provides without upscaling.
 public enum ImageRole: Sendable, Hashable, CaseIterable {
@@ -188,6 +223,28 @@ public enum ImageRole: Sendable, Hashable, CaseIterable {
     case footer
     case footerRetina
     case footerSuperRetina
+
+    public var kind: ImageKind {
+        switch self {
+        case .logo, .logoRetina, .logoSuperRetina: return .logo
+        case .icon, .iconRetina, .iconSuperRetina: return .icon
+        case .strip, .stripRetina, .stripSuperRetina: return .strip
+        case .background, .backgroundRetina, .backgroundSuperRetina: return .background
+        case .thumbnail, .thumbnailRetina, .thumbnailSuperRetina: return .thumbnail
+        case .footer, .footerRetina, .footerSuperRetina: return .footer
+        }
+    }
+
+    /// 1, 2 (`Retina`, `@2x`) or 3 (`SuperRetina`, `@3x`).
+    public var scale: Int {
+        switch self {
+        case .logo, .icon, .strip, .background, .thumbnail, .footer: return 1
+        case .logoRetina, .iconRetina, .stripRetina, .backgroundRetina, .thumbnailRetina, .footerRetina: return 2
+        case .logoSuperRetina, .iconSuperRetina, .stripSuperRetina, .backgroundSuperRetina, .thumbnailSuperRetina,
+            .footerSuperRetina:
+            return 3
+        }
+    }
 }
 
 /// Contents of a single `<locale>.lproj/pass.strings` file.
@@ -236,38 +293,32 @@ public struct PassLocale: Sendable, Equatable, Hashable {
     public init(_ tag: String) {
         self.tag = tag
     }
+
+    /// Tags match scalar for scalar, not by canonical equivalence, as on Android.
+    public static func == (lhs: PassLocale, rhs: PassLocale) -> Bool {
+        lhs.tag.utf8.elementsEqual(rhs.tag.utf8)
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(Array(tag.utf8))
+    }
+
+    /// The `resolveLocalizedStrings` chain over `available`; nil when it is empty.
+    static func pick(from available: some Collection<PassLocale>, preferred: PassLocale) -> PassLocale? {
+        // Split on `-` first, then `_`, scalar by scalar.
+        let language = String(
+            String.UnicodeScalarView(preferred.tag.unicodeScalars.prefix { $0 != "-" }.prefix { $0 != "_" }))
+        let chain = [preferred] + (language.isEmpty ? [] : [PassLocale(language)]) + [PassLocale("en")]
+        return chain.first { available.contains($0) }
+            ?? available.min { $0.tag.utf16.lexicographicallyPrecedes($1.tag.utf16) }
+    }
 }
 
 extension Pass {
-    /// Resolves a `LocalizedStrings` from this pass's `locales` for `preferred`, using
-    /// Apple's documented PKPASS locale-fallback chain:
-    ///
-    ///  1. Exact tag match (`en-US` finds `en-US.lproj`).
-    ///  2. Language-only fallback (`en-US` -> `en`, `sv-FI` -> `sv`). The split point is
-    ///     either `-` (BCP 47) or `_` (legacy locale form), whichever the consumer hands in.
-    ///  3. The `en` table, when present. Apple treats English as the implicit project fallback.
-    ///  4. The locale with the lexicographically-smallest tag. PKPASS does not pin a
-    ///     "default" locale; sorting deterministically (rather than relying on map
-    ///     iteration order) gives the consumer *some* localized substitution rather than
-    ///     reverting every label to its raw key.
-    ///  5. `LocalizedStrings.empty` when the pass has no `.lproj/pass.strings` at all.
-    ///
-    /// Pure function: PassesCore never reads the device locale itself.
+    /// The strings for `preferred`: the exact tag, its language (split at `-` or `_`), `en`, then the smallest
+    /// tag, so the pick never rests on map order; `empty` when the pass has none.
     public func resolveLocalizedStrings(preferred: PassLocale) -> LocalizedStrings {
-        if locales.isEmpty { return .empty }
-        // Split on `-` first, then `_`, mirroring Android's substringBefore chain.
-        let language = String(preferred.tag.prefix { $0 != "-" }).prefix { $0 != "_" }
-        let languageString = String(language)
-        let languageFallback: LocalizedStrings? = {
-            guard !languageString.isEmpty, languageString != preferred.tag else { return nil }
-            return locales[PassLocale(languageString)]
-        }()
-        let deterministicFallback = locales.min(by: { $0.key.tag < $1.key.tag })?.value
-        return locales[preferred]
-            ?? languageFallback
-            ?? locales[PassLocale("en")]
-            ?? deterministicFallback
-            ?? .empty
+        PassLocale.pick(from: locales.keys, preferred: preferred).flatMap { locales[$0] } ?? .empty
     }
 }
 
@@ -275,6 +326,7 @@ extension Pass {
 /// matches Android's `PassInstant` shape verbatim, keeping cross-platform diffs syntactic
 /// rather than semantic.
 public struct PassInstant: Sendable, Equatable, Hashable {
+    /// Can be `Int64.min` or `Int64.max`, so never subtract it unchecked.
     public let epochMillis: Int64
 
     public init(epochMillis: Int64) {

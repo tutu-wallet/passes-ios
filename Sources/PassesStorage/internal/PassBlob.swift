@@ -1,23 +1,14 @@
 import Foundation
 import PassesCore
 
-/// JSON codec for the `passes.pass_json` BLOB and the `pass_locales.strings_json` BLOB.
-/// Mirrors Android's `internal/PassJson.kt` (`PassJsonCodec`): the blob carries every `Pass`
-/// field EXCEPT `images` and `locales`, which live in their own tables (`pass_images`,
-/// `pass_locales`) and are re-attached on load. Encoding them here too would duplicate the
-/// bytes on disk.
-///
-/// The on-disk shape is a private `Codable` DTO, so the public `Pass` model needs no
-/// `Codable` conformance and the storage format can evolve independently of the entity.
-/// iOS passes databases never cross to Android, so byte parity with Android's encoding is
-/// unnecessary — only self-consistency (encode then decode round-trips) matters.
+/// JSON codec for `passes.pass_json` and `pass_locales.strings_json`. The pass blob holds every `Pass` field
+/// but `images`, `localizedImages` and `locales`, which have tables of their own.
 enum PassBlob {
     static func encode(_ pass: Pass) throws -> Data {
         try JSONEncoder().encode(DTO(pass))
     }
 
-    /// Decodes the blob into a `Pass` whose `images`/`locales` are empty; the caller
-    /// re-attaches them from the child tables.
+    /// Decodes the blob into a `Pass` with no images or locales; the caller adds them from their tables.
     static func decode(_ data: Data) throws -> Pass {
         try JSONDecoder().decode(DTO.self, from: data).toPass()
     }
@@ -31,9 +22,10 @@ enum PassBlob {
         try StoredTextBounds.strings(fromJSON: data).map(LocalizedStrings.init(entries:))
     }
 
-    /// What a pass's text takes on disk: pass JSON, locale tags and strings tables.
+    /// What a pass's text takes on disk: pass JSON, strings tables and the locale tag of each locale or image row.
     static func encodedTextBytes(_ pass: Pass) throws -> Int {
-        try pass.locales.reduce(try encode(pass).count) {
+        let imageTags = pass.localizedImages.reduce(0) { $0 + $1.key.tag.utf8.count * $1.value.count }
+        return try pass.locales.reduce(try encode(pass).count + imageTags) {
             try $0 + $1.key.tag.utf8.count + encodeStrings($1.value).count
         }
     }
@@ -56,6 +48,9 @@ enum PassBlob {
         var auxiliary: [FieldDTO]
         var backFields: [FieldDTO]
         var barcode: BarcodeDTO?
+        // Optional: a row stored before the kernel read these holds neither.
+        var logoText: String?
+        var transitType: String?
 
         init(_ pass: Pass) {
             type = pass.type.dbValue
@@ -73,6 +68,8 @@ enum PassBlob {
             auxiliary = pass.frontFields.auxiliary.map(FieldDTO.init)
             backFields = pass.backFields.map(FieldDTO.init)
             barcode = pass.barcode.map(BarcodeDTO.init)
+            logoText = pass.logoText
+            transitType = pass.type == .boardingPass ? pass.transitType?.dbValue : nil
         }
 
         func toPass() -> Pass {
@@ -82,8 +79,11 @@ enum PassBlob {
                 room -= taken.count
                 return taken
             }
+            let passType = PassType(dbValue: type) ?? .generic
+            // As the parser gives it: none off a boarding pass, generic on one with no known value stored.
+            let transit = transitType.flatMap(TransitType.init(dbValue:)) ?? .generic
             return Pass(
-                type: PassType(dbValue: type) ?? .generic,
+                type: passType,
                 serialNumber: StoredTextBounds.name(serialNumber),
                 description: StoredTextBounds.name(description),
                 organizationName: StoredTextBounds.name(organizationName),
@@ -101,8 +101,10 @@ enum PassBlob {
                     auxiliary: kept(auxiliary)
                 ),
                 backFields: kept(backFields),
-                barcode: barcode?.toBarcode
-            )
+                barcode: barcode?.toBarcode,
+                logoText: logoText.map(StoredTextBounds.label),
+                transitType: passType == .boardingPass ? transit : nil
+            ).boundingCurrencyCodes()
         }
     }
 
@@ -111,12 +113,14 @@ enum PassBlob {
         var label: String?
         var value: String
         var textAlignment: String
+        var valueStyle: StyleDTO?
 
         init(_ field: PassField) {
             key = field.key
             label = field.label
             value = field.value
             textAlignment = field.textAlignment.dbValue
+            valueStyle = field.valueStyle == .none ? nil : StyleDTO(field.valueStyle)
         }
 
         var toField: PassField {
@@ -124,7 +128,38 @@ enum PassBlob {
                 key: StoredTextBounds.name(key),
                 label: label.map(StoredTextBounds.label),
                 value: StoredTextBounds.value(value),
-                textAlignment: TextAlignment(dbValue: textAlignment) ?? .natural
+                textAlignment: TextAlignment(dbValue: textAlignment) ?? .natural,
+                valueStyle: valueStyle?.toStyle ?? .none
+            )
+        }
+    }
+
+    /// A name this version does not know reads as absent.
+    private struct StyleDTO: Codable {
+        var dateStyle: String?
+        var timeStyle: String?
+        var isRelative: Bool?
+        var ignoresTimeZone: Bool?
+        var numberStyle: String?
+        var currencyCode: String?
+
+        init(_ style: FieldValueStyle) {
+            dateStyle = style.dateStyle == .none ? nil : style.dateStyle.dbValue
+            timeStyle = style.timeStyle == .none ? nil : style.timeStyle.dbValue
+            isRelative = style.isRelative ? true : nil
+            ignoresTimeZone = style.ignoresTimeZone ? true : nil
+            numberStyle = style.numberStyle?.dbValue
+            currencyCode = style.currencyCode
+        }
+
+        var toStyle: FieldValueStyle {
+            FieldValueStyle(
+                dateStyle: dateStyle.flatMap(DateStyle.init(dbValue:)) ?? .none,
+                timeStyle: timeStyle.flatMap(DateStyle.init(dbValue:)) ?? .none,
+                isRelative: isRelative ?? false,
+                ignoresTimeZone: ignoresTimeZone ?? false,
+                numberStyle: numberStyle.flatMap(NumberStyle.init(dbValue:)),
+                currencyCode: FieldValueStyle.currencyCode(from: currencyCode)
             )
         }
     }
@@ -255,5 +290,55 @@ extension BarcodeFormat {
         case "code128": self = .code128
         default: return nil
         }
+    }
+}
+
+extension TransitType {
+    var dbValue: String {
+        switch self {
+        case .air: return "air"
+        case .boat: return "boat"
+        case .bus: return "bus"
+        case .train: return "train"
+        case .generic: return "generic"
+        }
+    }
+
+    init?(dbValue: String) {
+        guard let match = TransitType.allCases.first(where: { $0.dbValue == dbValue }) else { return nil }
+        self = match
+    }
+}
+
+extension DateStyle {
+    var dbValue: String {
+        switch self {
+        case .none: return "none"
+        case .short: return "short"
+        case .medium: return "medium"
+        case .long: return "long"
+        case .full: return "full"
+        }
+    }
+
+    init?(dbValue: String) {
+        guard let match = DateStyle.allCases.first(where: { $0.dbValue == dbValue }) else { return nil }
+        self = match
+    }
+}
+
+extension NumberStyle {
+    var dbValue: String {
+        switch self {
+        case .decimal: return "decimal"
+        case .percent: return "percent"
+        case .scientific: return "scientific"
+        case .spellOut: return "spellOut"
+        }
+    }
+
+    init?(dbValue: String) {
+        guard let match = NumberStyle.allCases.first(where: { $0.dbValue == dbValue }) else { return nil }
+        self = match
     }
 }

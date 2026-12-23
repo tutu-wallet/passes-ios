@@ -52,7 +52,8 @@ private func passTextLimit(_ pass: Pass, config: ParserConfig) -> ResourceLimit?
     if fields.count > config.maxFields { return .fieldCount }
     let identifying = [pass.serialNumber, pass.organizationName] + fields.map(\.key)
     let names =
-        [pass.serialNumber, pass.description, pass.organizationName, pass.barcode?.altText].compactMap { $0 }
+        [pass.serialNumber, pass.description, pass.organizationName, pass.logoText, pass.barcode?.altText]
+        .compactMap { $0 }
         + fields.map(\.key) + fields.compactMap(\.label)
     if names.contains(where: { $0.utf16.count > config.maxNameChars }) { return .nameLength }
     if !identifying.allSatisfy(TextBounds.hasBoundedRuns) { return .nameLength }
@@ -61,13 +62,17 @@ private func passTextLimit(_ pass: Pass, config: ParserConfig) -> ResourceLimit?
 }
 
 private func parseAndMap(_ utf8: [UInt8]) -> PassJsonDecodeResult {
-    guard let root = try? JSONSerialization.jsonObject(with: Data(utf8)) as? [String: Any] else {
-        return .failed(.invalidJson)
-    }
+    guard let root = jsonObject(utf8) else { return .failed(.invalidJson) }
     if let versionFailure = checkVersion(root) {
         return .failed(versionFailure)
     }
-    return resolveAndAssemble(root, utf8: utf8)
+    // The same text with numbers as strings, for field values as written.
+    guard let written = jsonObject(quotingJsonNumbers(utf8)) else { return .failed(.invalidJson) }
+    return resolveAndAssemble(root, written: written, utf8: utf8)
+}
+
+private func jsonObject(_ utf8: [UInt8]) -> [String: Any]? {
+    try? JSONSerialization.jsonObject(with: Data(utf8)) as? [String: Any]
 }
 
 private func checkVersion(_ root: [String: Any]) -> PassJsonFailure? {
@@ -75,25 +80,37 @@ private func checkVersion(_ root: [String: Any]) -> PassJsonFailure? {
     return version == pkpassFormatVersion ? nil : .unknownFormatVersion(version: version ?? 0)
 }
 
-private func resolveAndAssemble(_ root: [String: Any], utf8: [UInt8]) -> PassJsonDecodeResult {
+private func resolveAndAssemble(
+    _ root: [String: Any], written: [String: Any], utf8: [UInt8]
+) -> PassJsonDecodeResult {
     switch resolveStyle(root, utf8: utf8) {
     case .multiple:
         return .failed(.invalidShape)
     case .unknown(let raw):
         return .failed(.unknownPassStyle(raw: raw))
-    case .found(let type, let node):
-        if let pass = assemblePass(root, type: type, node: node) {
-            return .ok(pass)
+    case .found(let key, let type, let node):
+        let pass = (written[key] as? [String: Any]).flatMap {
+            assemblePass(root, type: type, node: node, written: $0)
+        }
+        if let pass {
+            return .ok(pass.boundingCurrencyCodes())
         }
         return .failed(.invalidShape)
     }
 }
 
-private func assemblePass(_ root: [String: Any], type: PassType, node: [String: Any]) -> Pass? {
+private func assemblePass(
+    _ root: [String: Any], type: PassType, node: [String: Any], written: [String: Any]
+) -> Pass? {
     let expiration = parseExpiration(root[fieldExpirationDate])
     guard let requireds = readRequiredFields(root), expiration != .malformed else { return nil }
     let instant: PassInstant?
     if case .ok(let value) = expiration { instant = value } else { instant = nil }
+    let fields = { (name: String) in parseFieldList(node[name], written: written[name]) }
+    guard let header = fields(fieldHeaderFields), let primary = fields(fieldPrimaryFields),
+        let secondary = fields(fieldSecondaryFields), let auxiliary = fields(fieldAuxiliaryFields),
+        let back = fields(fieldBackFields)
+    else { return nil }
     return Pass(
         type: type,
         serialNumber: requireds.serial,
@@ -107,16 +124,22 @@ private func assemblePass(_ root: [String: Any], type: PassType, node: [String: 
             label: parseColor(stringField(root, fieldLabelColor))
         ),
         frontFields: PassFields(
-            header: parseFieldList(node[fieldHeaderFields]),
-            primary: parseFieldList(node[fieldPrimaryFields]),
-            secondary: parseFieldList(node[fieldSecondaryFields]),
-            auxiliary: parseFieldList(node[fieldAuxiliaryFields])
+            header: header,
+            primary: primary,
+            secondary: secondary,
+            auxiliary: auxiliary
         ),
-        backFields: parseFieldList(node[fieldBackFields]),
+        backFields: back,
         barcode: parseBarcode(root),
         images: [:],
-        locales: [:]
+        locales: [:],
+        logoText: stringField(root, fieldLogoText),
+        transitType: type == .boardingPass ? parseTransitType(node) : nil
     )
+}
+
+private func parseTransitType(_ node: [String: Any]) -> TransitType {
+    stringField(node, fieldTransitType).flatMap { TextBounds.lookup(transitTypeMap, $0) } ?? .generic
 }
 
 private struct RequiredFields {
@@ -134,7 +157,7 @@ private func readRequiredFields(_ root: [String: Any]) -> RequiredFields? {
 }
 
 private enum StyleResolution {
-    case found(type: PassType, node: [String: Any])
+    case found(key: String, type: PassType, node: [String: Any])
     case unknown(raw: String)
     case multiple
 }
@@ -147,7 +170,8 @@ private func resolveStyle(_ root: [String: Any], utf8: [UInt8]) -> StyleResoluti
         (root[entry.key] as? [String: Any]).map { (descriptor: entry, node: $0) }
     }
     if present.count == 1 {
-        return .found(type: present[0].descriptor.value, node: present[0].node)
+        let found = present[0]
+        return .found(key: found.descriptor.key, type: found.descriptor.value, node: found.node)
     }
     if present.count > 1 {
         return .multiple
@@ -174,27 +198,10 @@ private enum ExpirationParse: Equatable {
 private func parseExpiration(_ probe: Any?) -> ExpirationParse {
     guard let probe, !(probe is NSNull) else { return .absent }
     guard let text = probe as? String else { return .malformed }
-    if let millis = parseIso8601Millis(text) {
+    if let millis = parseOffsetDateTimeMillis(text) {
         return .ok(PassInstant(epochMillis: millis))
     }
     return .malformed
-}
-
-/// Parses an ISO-8601 timestamp to epoch millis. Mirrors Android's `OffsetDateTime.parse`: tries
-/// with and without fractional seconds. Returns `nil` on any unparseable input.
-private func parseIso8601Millis(_ text: String) -> Int64? {
-    // Formatters are constructed per call rather than cached: ISO8601DateFormatter is not
-    // Sendable, and parse is documented to run off-main on any thread.
-    let withFractional = ISO8601DateFormatter()
-    withFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let plain = ISO8601DateFormatter()
-    plain.formatOptions = [.withInternetDateTime]
-    for formatter in [withFractional, plain] {
-        if let date = formatter.date(from: text) {
-            return Int64((date.timeIntervalSince1970 * 1000).rounded())
-        }
-    }
-    return nil
 }
 
 /// Accepts both `rgb(R,G,B)` and `#RRGGBB`. Returns `nil` for `nil` input or any unrecognized
@@ -226,18 +233,33 @@ private func matchHex(_ text: String) -> ColorValue? {
     return ColorValue(rgb: Int32(value))
 }
 
-private func parseFieldList(_ node: Any?) -> [PassField] {
-    guard let array = node as? [Any] else { return [] }
-    return array.compactMap { element -> PassField? in
-        guard let obj = element as? [String: Any],
-            let key = stringField(obj, fieldKey),
-            let value = primitiveString(obj[fieldValue])
-        else { return nil }
+/// `written` is the same list from the parse with numbers as strings; nil if the two differ in shape.
+internal func parseFieldList(_ node: Any?, written: Any?) -> [PassField]? {
+    guard let array = node as? [Any] else { return written is [Any] ? nil : [] }
+    guard let texts = written as? [Any], texts.count == array.count else { return nil }
+    var fields: [PassField] = []
+    for (element, text) in zip(array, texts) {
+        let obj = element as? [String: Any]
+        let twin = text as? [String: Any]
+        guard (obj == nil) == (twin == nil), sameValueShape(obj?[fieldValue], twin?[fieldValue]) else { return nil }
+        guard let obj, let key = stringField(obj, fieldKey),
+            let value = primitiveString(obj[fieldValue], written: twin?[fieldValue])
+        else { continue }
         let alignment = stringField(obj, fieldTextAlignment)
             .flatMap { TextBounds.lookup(textAlignmentMap, $0) }
-        return PassField(
-            key: key, label: stringField(obj, fieldLabel), value: value, textAlignment: alignment ?? .natural)
+        fields.append(
+            PassField(
+                key: key, label: stringField(obj, fieldLabel), value: value, textAlignment: alignment ?? .natural,
+                valueStyle: parseValueStyle(obj)))
     }
+    return fields
+}
+
+/// Both absent or both present, and a number in the first is a string in the second.
+private func sameValueShape(_ value: Any?, _ written: Any?) -> Bool {
+    guard (value == nil) == (written == nil) else { return false }
+    guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return true }
+    return written is String
 }
 
 /// The first of `barcodes`, then `barcode`, that a code can be drawn for, else the first kept, so
@@ -261,20 +283,17 @@ private func parseBarcodeNode(_ node: [String: Any]) -> Barcode? {
 
 /// String-valued field, `nil` if absent or non-string. JSONSerialization decodes a JSON bool as
 /// an NSNumber, so `as? String` correctly rejects it.
-private func stringField(_ obj: [String: Any], _ name: String) -> String? {
+internal func stringField(_ obj: [String: Any], _ name: String) -> String? {
     obj[name] as? String
 }
 
-/// A field `value` may be a string or a number in real passes; mirror Android's `JsonPrimitive
-/// .content`, which stringifies either. A bool / object / array / null yields `nil`.
-private func primitiveString(_ value: Any?) -> String? {
-    if let s = value as? String { return s }
-    if let n = value as? NSNumber {
-        // Reject booleans (NSNumber bridges them); only true numbers stringify.
-        if CFGetTypeID(n) == CFBooleanGetTypeID() { return nil }
-        return n.stringValue
-    }
-    return nil
+/// A field `value` as Android's `JsonPrimitive.content`: a string, a number as written or a boolean's
+/// name. An object, array or null yields `nil`.
+private func primitiveString(_ value: Any?, written: Any?) -> String? {
+    if let string = value as? String { return string }
+    guard let number = value as? NSNumber else { return nil }
+    if CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue ? "true" : "false" }
+    return written as? String
 }
 
 private func intExact(_ number: NSNumber) -> Int? {
@@ -317,6 +336,14 @@ private let textAlignmentMap: [String: TextAlignment] = [
     "PKTextAlignmentNatural": .natural,
 ]
 
+private let transitTypeMap: [String: TransitType] = [
+    "PKTransitTypeAir": .air,
+    "PKTransitTypeBoat": .boat,
+    "PKTransitTypeBus": .bus,
+    "PKTransitTypeTrain": .train,
+    "PKTransitTypeGeneric": .generic,
+]
+
 // swiftlint:disable:next force_try
 private let rgbRegex = try! NSRegularExpression(pattern: #"rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)"#)
 // swiftlint:disable:next force_try
@@ -352,3 +379,5 @@ private let fieldFormat = "format"
 private let fieldMessage = "message"
 private let fieldMessageEncoding = "messageEncoding"
 private let fieldAltText = "altText"
+private let fieldLogoText = "logoText"
+private let fieldTransitType = "transitType"
