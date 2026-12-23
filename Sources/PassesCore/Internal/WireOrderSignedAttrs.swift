@@ -2,9 +2,8 @@ import Crypto
 import Foundation
 import SwiftASN1
 
-/// A CMS blob's `signedAttrs` as the issuer encoded them, paired with a copy of the blob that no
-/// longer carries them. Passing the pair to `CMS.isValidSignature` as `dataBytes` / `signatureBytes`
-/// makes it verify over the attribute bytes exactly as received.
+/// A blob's `signedAttrs` in the order received, and the blob without them. Given both as data and
+/// signature, `CMS.isValidSignature` verifies over those attribute bytes.
 internal struct WireOrderSignedAttrs {
     /// The `signedAttrs` SET re-tagged from `[0] IMPLICIT` and re-serialized in wire order: the bytes
     /// the issuer's key actually signed.
@@ -12,15 +11,8 @@ internal struct WireOrderSignedAttrs {
     let strippedSignatureBytes: [UInt8]
 }
 
-/// Prepares the wire-order fallback for a blob the strict path rejected, or returns nil to leave that
-/// rejection standing. See `docs/CMS_WIRE_ORDER_SIGNEDATTRS.md` for the bug and the security argument.
-///
-/// The digest comparison below is load-bearing, not belt-and-braces: dropping `signedAttrs` also
-/// drops the one signed attribute swift-certificates validates, so without re-doing it a tampered
-/// manifest would keep a valid signature over its untouched attributes and verify.
-///
-/// Both halves of the binding come from ONE parse, so the digest checked is lifted out of the very
-/// bytes returned for verification.
+/// The wire-order fallback's inputs, or nil to leave the strict verdict standing. The digest comparison is
+/// load-bearing: without `signedAttrs` the library no longer binds the manifest to them.
 internal func prepareWireOrderFallback(
     signatureBytes: [UInt8],
     manifestBytes: [UInt8]

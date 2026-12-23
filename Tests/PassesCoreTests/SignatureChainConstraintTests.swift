@@ -329,30 +329,7 @@ struct SignatureChainConstraintTests {
         #expect(result == .ok(.selfSigned))
     }
 
-    /// How a signature blob writes its lengths; the verifier must treat all three alike.
-    enum Encoding: CaseIterable {
-        case definite
-        case indefiniteOutside
-        case indefiniteThroughout
-
-        func apply(_ signature: [UInt8]) throws -> [UInt8] {
-            let root = try DER.parse(signature)
-            switch self {
-            case .definite: return signature
-            case .indefiniteOutside: return indefinite(root) { Array($0.encodedBytes) }
-            case .indefiniteThroughout: return indefiniteThroughout(root)
-            }
-        }
-
-        private func indefiniteThroughout(_ node: ASN1Node) -> [UInt8] {
-            indefinite(node, child: indefiniteThroughout)
-        }
-
-        private func indefinite(_ node: ASN1Node, child: (ASN1Node) -> [UInt8]) -> [UInt8] {
-            guard let children = constructedChildren(of: node) else { return Array(node.encodedBytes) }
-            return [node.encodedBytes.first!, 0x80] + children.flatMap(child) + [0x00, 0x00]
-        }
-    }
+    typealias Encoding = SignatureTestSupport.LengthEncoding
 
     /// The signer plus `intermediates` more certificates are embedded; `verify` runs strict.
     private func verifyDeepChain(

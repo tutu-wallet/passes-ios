@@ -1,20 +1,19 @@
 import Foundation
 import SwiftASN1
 
-/// Rewrites a CMS `SignerInfo`'s algorithm identifiers into the encodings swift-certificates 1.19.x
-/// accepts, so a valid Apple pass is not misread as `.tampered`. Byte-identical output for any shape
-/// needing neither rewrite.
-///
-/// Two rewrites, both driven by `digestAlgorithm`:
-///  - `signatureAlgorithm` bare `rsaEncryption` -> the implied `shaNNNWithRSAEncryption`. Apple
-///    PassKit ships the bare OID, which the library does not know.
-///  - `digestAlgorithm` parameters -> the encoding the library derives for that digest (NULL for
-///    SHA-1, absent for SHA-2), at each of the two levels carrying one. RFC 5754 s2 allows either on
-///    the wire, but the library compares with `==`. Tickster signs SHA-256 with NULL.
-///
-/// Neither field is covered by the signature - that is over `signedAttrs` - so no rewrite can make a
-/// tampered pass verify. Both target the sole SignerInfo structurally, so certificates, whose own
-/// signatures DO cover their algorithm identifiers, are never touched.
+/// `signatureBytes` with minimal definite lengths throughout, as DER writes them. DER itself, and bytes
+/// the library cannot parse either, come back as they are.
+func withDefiniteLengths(_ signatureBytes: [UInt8]) -> [UInt8] {
+    guard (try? DER.parse(signatureBytes)) == nil, let root = try? BER.parse(signatureBytes) else {
+        return signatureBytes
+    }
+    var serializer = DER.Serializer()
+    serializer.serialize(root)
+    return serializer.serializedBytes
+}
+
+/// Rewrites the encodings the library refuses and leaves any other blob as it is. No signature covers
+/// what is rewritten. See docs/CMS_WIRE_ORDER_SIGNEDATTRS.md, "The algorithm pre-pass".
 func normalizeCMSSignatureAlgorithm(_ signatureBytes: [UInt8]) -> [UInt8] {
     guard let cms = CMSStructure(signatureBytes: signatureBytes),
         let digestOID = leadingOID(of: cms.digestAlgorithm)
@@ -24,7 +23,8 @@ func normalizeCMSSignatureAlgorithm(_ signatureBytes: [UInt8]) -> [UInt8] {
 
     let combinedRSA = combinedRSARewrite(cms, digestOID: digestOID)
     let parameters = digestParameterRewrite(cms, digestOID: digestOID)
-    guard combinedRSA != nil || parameters.isNeeded else { return signatureBytes }
+    let certificates = certificateSort(cms)
+    guard combinedRSA != nil || parameters.isNeeded || certificates != nil else { return signatureBytes }
 
     let normalized = try? cms.reserialized(
         digestAlgorithms: parameters.declared
@@ -32,7 +32,8 @@ func normalizeCMSSignatureAlgorithm(_ signatureBytes: [UInt8]) -> [UInt8] {
                 try serializeAlgorithmIdentifier(
                     digestOID, nullParameters: parameters.nullParameters, into: &$0)
             }
-            : nil
+            : nil,
+        certificates: certificates
     ) { signerInfo in
         for (index, field) in cms.signerInfoFields.enumerated() {
             if index == CMSStructure.digestAlgorithmIndex, parameters.signerInfo {
@@ -46,6 +47,13 @@ func normalizeCMSSignatureAlgorithm(_ signatureBytes: [UInt8]) -> [UInt8] {
         }
     }
     return normalized ?? signatureBytes
+}
+
+/// The embedded certificates in ascending order of their encodings, or nil when they already are.
+private func certificateSort(_ cms: CMSStructure) -> [ASN1Node]? {
+    guard let certificates = cms.certificates else { return nil }
+    let sorted = certificates.sorted { $0.encodedBytes.lexicographicallyPrecedes($1.encodedBytes) }
+    return sorted.elementsEqual(certificates) { $0.encodedBytes == $1.encodedBytes } ? nil : sorted
 }
 
 /// The combined RSA OID to substitute for a bare `rsaEncryption` `signatureAlgorithm`, or nil if the
@@ -74,9 +82,8 @@ private struct DigestParameterRewrite {
     var isNeeded: Bool { signerInfo || declared }
 }
 
-/// The library checks both levels separately, so both must end up in the derived encoding. Only a
-/// single-member SET for the same digest is rewritten, so it can be kept in step without reordering.
-/// See docs/CMS_WIRE_ORDER_SIGNEDATTRS.md, "The algorithm pre-pass".
+/// Both levels must end up in the derived encoding, since the library checks each. Only a one-member SET
+/// for the same digest is rewritten, which cannot upset its order.
 private func digestParameterRewrite(
     _ cms: CMSStructure,
     digestOID: ASN1ObjectIdentifier

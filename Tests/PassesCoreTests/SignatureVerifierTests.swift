@@ -347,7 +347,8 @@ struct SignatureVerifierTests {
         )
     }
 
-    @Test func wireOrderWithDuplicateMessageDigestFailsClosed() throws {
+    @Test(arguments: SignatureTestSupport.LengthEncoding.allCases)
+    func wireOrderWithDuplicateMessageDigestFailsClosed(encoding: SignatureTestSupport.LengthEncoding) throws {
         // The messageDigest is treated as *the* digest the signature commits to, so two of them -
         // even both correct - must fail closed rather than becoming a first-match guess.
         let root = try SignatureTestSupport.makeRoot(commonName: "Root")
@@ -358,7 +359,7 @@ struct SignatureVerifierTests {
             shape: .reversedWithDuplicateMessageDigest
         )
         let result = SignatureTestSupport.verify(
-            signatureBytes: signature,
+            signatureBytes: try encoding.apply(signature),
             manifestBytes: manifest,
             config: ParserConfig(),
             trustAnchors: [root.certificate],
@@ -368,7 +369,8 @@ struct SignatureVerifierTests {
         Issue.record("wire-order fallback accepted a duplicate messageDigest: \(result)")
     }
 
-    @Test func wireOrderMultiSignerEnvelopeFailsClosed() throws {
+    @Test(arguments: SignatureTestSupport.LengthEncoding.allCases)
+    func wireOrderMultiSignerEnvelopeFailsClosed(encoding: SignatureTestSupport.LengthEncoding) throws {
         // Both signatures here are genuine; the envelope is refused because the trust claim is stated
         // for one signer. The library cannot help: the rebuild emits one SignerInfo, so it never sees
         // the second. Mutation-tested - relaxing the guard makes this verify.
@@ -380,7 +382,7 @@ struct SignatureVerifierTests {
             shape: .reversedWithTwoSigners
         )
         let result = SignatureTestSupport.verify(
-            signatureBytes: signature,
+            signatureBytes: try encoding.apply(signature),
             manifestBytes: manifest,
             config: ParserConfig(),
             trustAnchors: [root.certificate],
