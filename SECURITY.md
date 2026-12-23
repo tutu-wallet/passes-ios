@@ -12,10 +12,11 @@ Implementations of the public protocols in this package MUST uphold:
   `PDFImporter` is treated as fully untrusted. No MIME or file-extension
   branching may relax validation.
 - **Bounded work.** PDF decode and image decode are bounded. The parser caps
-  archive size, entry count, entry size, nesting depth, string length and
-  manifest names before the expensive steps: a manifest string over 1,024
-  bytes, or more manifest keys than the archive has entries, is refused before
-  the JSON parse. The format-level threats are enumerated once for both
+  archive size, entry count, entry size, nesting depth, string length,
+  manifest names and the certificates in a signature before the expensive
+  steps: a manifest string over 1,024 bytes, or more manifest keys than the
+  archive has entries, is refused before the JSON parse, and a signature that
+  embeds more than eight certificates before its chain is checked. The format-level threats are enumerated once for both
   platforms in the passes-android
   [PDF threat model](https://github.com/tutu-wallet/passes-android/blob/main/docs/PDF_THREAT_MODEL.md);
   where the iOS controls differ, the decision is recorded in `docs/adr/`.
@@ -33,6 +34,11 @@ Implementations of the public protocols in this package MUST uphold:
   size the source declares.
 - **No content in logs.** Telemetry uses enum-only signatures; pass content
   and PII are never logged or sent to a network.
+- **What Apple-verified means.** The signature checks out and its certificate chains to a bundled
+  Apple root. Every issuer in the chain must be allowed to issue certificates, and every
+  certificate but the root must be valid by the device's clock when the pass is parsed. There is
+  no revocation check, and a pass stored earlier keeps the status it was given then. The status
+  says an Apple-issued certificate signed the pass, not which organisation did.
 - **Local only.** `PassStorage` writes are encrypted at rest and excluded
   from iCloud backup. There is no remote storage of pass data.
 - **The original archive is kept.** An imported pass is stored with the exact

@@ -146,7 +146,8 @@ struct SignatureVerifierTests {
         let result = verifySignature(
             signatureBytes: fixture.signature,
             manifestBytes: fixture.manifest,
-            config: ParserConfig()
+            config: ParserConfig(),
+            now: AppleSignedFixture.pinnedTime
         )
         #expect(result == .ok(.appleVerified))
     }
@@ -158,7 +159,8 @@ struct SignatureVerifierTests {
         let result = verifySignature(
             signatureBytes: fixture.signature,
             manifestBytes: fixture.manifest,
-            config: ParserConfig()
+            config: ParserConfig(),
+            now: AppleSignedFixture.pinnedTime
         )
         #expect(result == .ok(.appleVerified))
     }
@@ -173,7 +175,8 @@ struct SignatureVerifierTests {
         let result = verifySignature(
             signatureBytes: fixture.signature,
             manifestBytes: tampered,
-            config: ParserConfig()
+            config: ParserConfig(),
+            now: AppleSignedFixture.pinnedTime
         )
         #expect(result == .failed(.manifestSignatureMismatch))
     }
@@ -186,7 +189,8 @@ struct SignatureVerifierTests {
         let result = verifySignature(
             signatureBytes: fixture.signature,
             manifestBytes: fixture.manifest,
-            config: ParserConfig()
+            config: ParserConfig(),
+            now: AppleSignedFixture.pinnedTime
         )
         #expect(result == .ok(.appleVerified))
     }
@@ -198,7 +202,8 @@ struct SignatureVerifierTests {
         let result = verifySignature(
             signatureBytes: fixture.signature,
             manifestBytes: tampered,
-            config: ParserConfig()
+            config: ParserConfig(),
+            now: AppleSignedFixture.pinnedTime
         )
         #expect(result == .failed(.manifestSignatureMismatch))
     }
@@ -396,5 +401,20 @@ struct SignatureVerifierTests {
         // A non-CMS blob fails as a crypto / structural failure (never throws out).
         if case .failed = result { return }
         Issue.record("expected a failed result, got \(result)")
+    }
+
+    /// The Apple fixtures' leaves expire, so they are verified at a pinned time; see their READMEs.
+    @Test(arguments: [AppleSignedFixture.Issuer.tixly, .tickster])
+    func realFixtureAfterLeafExpiryIsNotAppleVerified(issuer: AppleSignedFixture.Issuer) throws {
+        let fixture = try AppleSignedFixture.load(issuer)
+        let afterExpiry = Date(timeIntervalSince1970: 1_835_000_000)  // 2028-02
+        let lenient = verifySignature(
+            signatureBytes: fixture.signature, manifestBytes: fixture.manifest,
+            config: ParserConfig(), now: afterExpiry)
+        #expect(lenient == .ok(.certChainIncomplete))
+        let strict = verifySignature(
+            signatureBytes: fixture.signature, manifestBytes: fixture.manifest,
+            config: .strict, now: afterExpiry)
+        #expect(strict == .failed(.signatureUntrusted))
     }
 }

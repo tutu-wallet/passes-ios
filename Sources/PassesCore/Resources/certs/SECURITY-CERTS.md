@@ -1,9 +1,13 @@
 # Bundled Apple Trust Anchors
 
-This directory holds the certificates `verifySignature` (in `Internal/SignatureVerifier.swift`) consults when classifying a PKCS#7
-signature blob's chain. They load once as a static set (`AppleTrustAnchors.swift`); the parser
-never fetches certificates over the network. A valid signature whose chain extends beyond what is
-bundled here surfaces as `SignatureStatus.certChainIncomplete` under the default lenient config; with `acceptSelfSignedCertificates: false` (`ParserConfig.strict`) the result is `tampered(.signatureUntrusted)` (`SignatureVerifier.swift:21-25`; test `wireOrderSignedAttrsRejectedUnderStrictConfig`).
+This directory holds the certificates `verifySignature` (in `Internal/SignatureVerifier.swift`)
+consults when classifying a PKCS#7 signature blob's chain. They load once as a static set
+(`AppleTrustAnchors.swift`); the parser never fetches certificates over the network. A valid
+signature whose chain extends beyond what is bundled here, or fails the chain rules (every issuer
+allowed to issue, every certificate but the root valid when the pass is parsed), surfaces as
+`SignatureStatus.certChainIncomplete` under the default lenient config. With
+`acceptSelfSignedCertificates: false` (`ParserConfig.strict`) the result is
+`tampered(.signatureUntrusted)` (test `wireOrderSignedAttrsRejectedUnderStrictConfig`).
 
 ## Trust anchors (root CAs)
 

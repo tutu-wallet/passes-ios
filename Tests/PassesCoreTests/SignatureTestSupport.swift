@@ -23,10 +23,14 @@ internal enum SignatureTestSupport {
     }
 
     /// Generates a self-signed CA root.
-    static func makeRoot(commonName: String) throws -> Issued {
+    static func makeRoot(
+        commonName: String,
+        notValidAfter: Date = Date().addingTimeInterval(60 * 60 * 24 * 360)
+    ) throws -> Issued {
         let key = Certificate.PrivateKey(P256.Signing.PrivateKey())
         let name = try DistinguishedName { CommonName(commonName) }
-        return try makeSelfSigned(key: key, name: name, signatureAlgorithm: .ecdsaWithSHA256)
+        return try makeSelfSigned(
+            key: key, name: name, signatureAlgorithm: .ecdsaWithSHA256, notValidAfter: notValidAfter)
     }
 
     /// Generates a self-signed RSA CA root. RSA (not P256) because only an RSA signer can carry the
@@ -62,14 +66,15 @@ internal enum SignatureTestSupport {
     private static func makeSelfSigned(
         key: Certificate.PrivateKey,
         name: DistinguishedName,
-        signatureAlgorithm: Certificate.SignatureAlgorithm
+        signatureAlgorithm: Certificate.SignatureAlgorithm,
+        notValidAfter: Date = Date().addingTimeInterval(60 * 60 * 24 * 360)
     ) throws -> Issued {
         let cert = try Certificate(
             version: .v3,
             serialNumber: Certificate.SerialNumber(),
             publicKey: key.publicKey,
-            notValidBefore: Date().addingTimeInterval(-3600),
-            notValidAfter: Date().addingTimeInterval(60 * 60 * 24 * 360),
+            notValidBefore: Date().addingTimeInterval(-3600 * 24 * 2),
+            notValidAfter: notValidAfter,
             issuer: name,
             subject: name,
             signatureAlgorithm: signatureAlgorithm,
@@ -97,6 +102,32 @@ internal enum SignatureTestSupport {
             extensions: try Certificate.Extensions {
                 Critical(BasicConstraints.isCertificateAuthority(maxPathLength: nil))
             },
+            issuerPrivateKey: issuer.privateKey
+        )
+        return Issued(certificate: cert, privateKey: key)
+    }
+
+    /// Generates a P-256 certificate issued by `issuer` with exactly the given `extensions`, so a
+    /// test can pin one chain-constraint shape at a time. `key` reuses a key for same-name issuers.
+    static func makeCertificate(
+        commonName: String,
+        issuer: Issued,
+        version: Certificate.Version = .v3,
+        extensions: Certificate.Extensions,
+        key: Certificate.PrivateKey = Certificate.PrivateKey(P256.Signing.PrivateKey()),
+        notValidBefore: Date = Date().addingTimeInterval(-3600 * 24 * 2),
+        notValidAfter: Date = Date().addingTimeInterval(60 * 60 * 24 * 360)
+    ) throws -> Issued {
+        let cert = try Certificate(
+            version: version,
+            serialNumber: Certificate.SerialNumber(),
+            publicKey: key.publicKey,
+            notValidBefore: notValidBefore,
+            notValidAfter: notValidAfter,
+            issuer: issuer.certificate.subject,
+            subject: try DistinguishedName { CommonName(commonName) },
+            signatureAlgorithm: .ecdsaWithSHA256,
+            extensions: extensions,
             issuerPrivateKey: issuer.privateKey
         )
         return Issued(certificate: cert, privateKey: key)
@@ -398,14 +429,16 @@ internal enum SignatureTestSupport {
         manifestBytes: [UInt8],
         config: ParserConfig,
         trustAnchors: [Certificate],
-        knownIntermediates: [Certificate]
+        knownIntermediates: [Certificate],
+        now: Date = Date()
     ) -> SignatureVerifyResult {
         verifySignatureAgainstAnchorsForTesting(
             signatureBytes: signatureBytes,
             manifestBytes: manifestBytes,
             config: config,
             trustAnchors: trustAnchors,
-            knownIntermediates: knownIntermediates
+            knownIntermediates: knownIntermediates,
+            now: now
         )
     }
 }

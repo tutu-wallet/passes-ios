@@ -34,9 +34,12 @@ parameters, so this shape verifies there without a fix.
 
 ## Shelf life
 
-The Tickster leaf's `notAfter` is **2026-12-26T22:03:51 UTC**. As with `apple-signed/`, iOS
-verifies under `PermissivePolicy`, which drops the expiry check, so the fixture stays
-`.appleVerified` after expiry as long as the chain still builds to the bundled Apple Root CA.
+The leaf's `notAfter` is **2026-12-26T22:03:51 UTC**. The parser checks chains at the current
+time, so this fixture stops being `.appleVerified` once that passes. Tests therefore verify it at
+`AppleSignedFixture.pinnedTime`, 2026-06-01 UTC, which is inside the leaf's and the bundled WWDR
+intermediates' validity periods. Do not move the pin past the earliest `notAfter` in the chain, and
+re-check it when a fixture is renewed. `SignatureVerifierTests` also pins that both fixtures are not
+`.appleVerified` after their leaves expire.
 
 ## Renewal procedure
 

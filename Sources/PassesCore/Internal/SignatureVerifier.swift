@@ -1,6 +1,6 @@
 import Foundation
 import SwiftASN1
-@_spi(CMS) import X509
+@_spi(CMS) @_spi(DisableValidityCheck) import X509
 
 /// Outcome of running `verifySignature` over a detached PKCS#7 / CMS signature blob and the
 /// manifest bytes it claims to sign. Internal only; the parser-glue layer lifts a `failed` into
@@ -12,45 +12,13 @@ internal enum SignatureVerifyResult: Equatable {
     case failed(TamperReason)
 }
 
-/// Verifies a detached PKCS#7 / CMS signature blob against the bytes of a PKPASS archive's
-/// `manifest.json`. **Platform mapping**: Android uses BouncyCastle; iOS uses Apple's pure-Swift
-/// swift-certificates (`CMS.isValidSignature`). The verifier is invoked only when the archive
-/// carries a `signature` entry; the glue layer routes the missing-entry case to `.unsigned`.
-///
-/// **Three-arm chain classification** (mirrors Android `classifyChain` + config gating):
-///  - `isValidSignature(trustRoots: appleRoots, intermediates: wwdr)` == `.success`
-///    -> `.appleVerified`.
-///  - `.failure(.unableToValidateSigner)` (signature math valid, chain did not reach Apple):
-///    honors `acceptSelfSignedCertificates`. If false -> `.tampered(.signatureUntrusted)`.
-///    If true: a self-issued signer (issuer == subject) -> `.selfSigned`, else
-///    `.certChainIncomplete`.
-///  - `.failure(.invalidCMSBlock(reason))`: the wire-order fallback in `wireOrderFallbackVerdict`
-///    gets a chance first, and if it declines -> `.tampered`: a no-/zero-signer or missing
-///    signing-certificate reason -> `.signerCertificateMissing`; a signature/digest mismatch ->
-///    `.manifestSignatureMismatch`; anything else -> `.signatureCryptoFailure`.
-/// Everything is wrapped so verify NEVER throws out - any thrown error -> `.signatureCryptoFailure`.
-///
-/// **Wire-order signedAttrs.** `wireOrderFallbackVerdict` recovers sound passes whose `signedAttrs`
-/// were signed unsorted, which swift-asn1 refuses to parse. See
-/// `docs/CMS_WIRE_ORDER_SIGNEDATTRS.md`.
-///
-/// **Permissive policy.** The policy always meets policy (ignores expiry / revocation), mirroring
-/// Android's `isRevocationEnabled = false`. This is slightly more lenient than Android's
-/// now-dated path build, which still applies notBefore/notAfter at "now"; documented as a
-/// deliberate simplification. The four-arm trust UI distinction is preserved.
-///
-/// **Self-signed detection note.** Android counts the embedded certificates and requires exactly
-/// one self-issued cert. swift-certificates does not expose the embedded cert set publicly, so
-/// iOS classifies on the *signer* certificate that `CMS.isValidSignature` returns: a self-issued
-/// signer (`issuer == subject`) whose chain did not reach Apple is `.selfSigned`, otherwise
-/// `.certChainIncomplete`. For a real single-leaf self-signed pkpass the signer IS that leaf, so
-/// the observable behavior matches; a multi-cert envelope whose signer happens to be self-issued
-/// would classify as `.selfSigned` where Android would say `.certChainIncomplete` - a documented,
-/// minor divergence with no security impact (both are lenient-accept arms).
+/// Verifies a detached PKCS#7 signature against `manifest.json` and classifies its chain by `ChainPolicy`.
+/// Never throws. Unsorted `signedAttrs` are covered in `docs/CMS_WIRE_ORDER_SIGNEDATTRS.md`.
 internal func verifySignature(
     signatureBytes: [UInt8],
     manifestBytes: [UInt8],
-    config: ParserConfig
+    config: ParserConfig,
+    now: Date
 ) -> SignatureVerifyResult {
     do {
         let anchors = try AppleTrustAnchors.trustAnchors()
@@ -60,8 +28,7 @@ internal func verifySignature(
                 signatureBytes: signatureBytes,
                 manifestBytes: manifestBytes,
                 config: config,
-                anchors: anchors,
-                intermediates: intermediates
+                trust: TrustContext(anchors: anchors, intermediates: intermediates, now: now)
             )
         }
     } catch {
@@ -79,38 +46,49 @@ internal func verifySignatureAgainstAnchorsForTesting(
     manifestBytes: [UInt8],
     config: ParserConfig,
     trustAnchors: [Certificate],
-    knownIntermediates: [Certificate]
+    knownIntermediates: [Certificate],
+    now: Date = currentVerificationTime()
 ) -> SignatureVerifyResult {
     runBlocking {
         await classify(
             signatureBytes: signatureBytes,
             manifestBytes: manifestBytes,
             config: config,
-            anchors: trustAnchors,
-            intermediates: knownIntermediates
+            trust: TrustContext(anchors: trustAnchors, intermediates: knownIntermediates, now: now)
         )
     }
+}
+
+/// The time the parser checks chains at. A function so a test can hold it to the current time.
+internal func currentVerificationTime() -> Date { Date() }
+
+/// What a chain must reach, and when it must be valid.
+private struct TrustContext {
+    let anchors: [Certificate]
+    let intermediates: [Certificate]
+    let now: Date
 }
 
 private func classify(
     signatureBytes: [UInt8],
     manifestBytes: [UInt8],
     config: ParserConfig,
-    anchors: [Certificate],
-    intermediates: [Certificate]
+    trust: TrustContext
 ) async -> SignatureVerifyResult {
+    guard embeddedCertificatesWithinLimits(signatureBytes) else {
+        return .failed(.signatureCryptoFailure)
+    }
     let result = await verifyCMS(
         dataBytes: manifestBytes,
         signatureBytes: signatureBytes,
-        anchors: anchors,
-        intermediates: intermediates
+        trust: trust
     )
 
     switch result {
     case .success:
         return .ok(.appleVerified)
     case .failure(.unableToValidateSigner(let failure)):
-        // Signature math is valid but the chain did not reach a bundled Apple root.
+        // Signature math is valid but no chain met the policy and reached a bundled Apple root.
         return chainVerdict(signer: failure.signer, config: config)
     case .failure(.invalidCMSBlock(let block)):
         // Offered to the fallback for every structural rejection, not only ordering ones; it
@@ -119,8 +97,7 @@ private func classify(
             signatureBytes: signatureBytes,
             manifestBytes: manifestBytes,
             config: config,
-            anchors: anchors,
-            intermediates: intermediates
+            trust: trust
         )
         return recovered ?? .failed(classifyInvalidBlock(block.reason))
     }
@@ -134,8 +111,7 @@ private func wireOrderFallbackVerdict(
     signatureBytes: [UInt8],
     manifestBytes: [UInt8],
     config: ParserConfig,
-    anchors: [Certificate],
-    intermediates: [Certificate]
+    trust: TrustContext
 ) async -> SignatureVerifyResult? {
     guard
         let wire = prepareWireOrderFallback(
@@ -148,8 +124,7 @@ private func wireOrderFallbackVerdict(
     let result = await verifyCMS(
         dataBytes: wire.attributeBytes,
         signatureBytes: wire.strippedSignatureBytes,
-        anchors: anchors,
-        intermediates: intermediates
+        trust: trust
     )
     switch result {
     case .success:
@@ -166,22 +141,21 @@ private func wireOrderFallbackVerdict(
 private func verifyCMS(
     dataBytes: [UInt8],
     signatureBytes: [UInt8],
-    anchors: [Certificate],
-    intermediates: [Certificate]
+    trust: TrustContext
 ) async -> CMS.SignatureVerificationResult {
     await CMS.isValidSignature(
         dataBytes: dataBytes,
         signatureBytes: normalizeCMSSignatureAlgorithm(signatureBytes),
-        additionalIntermediateCertificates: intermediates,
-        trustRoots: CertificateStore(anchors),
+        additionalIntermediateCertificates: trust.intermediates,
+        trustRoots: CertificateStore(trust.anchors),
         diagnosticCallback: nil
     ) {
-        PermissivePolicy()
+        ChainPolicy(now: trust.now)
     }
 }
 
-/// Maps a signer whose signature verified but whose chain did not reach a bundled Apple root onto
-/// the config-gated trust arms. Shared by the strict path and the wire-order fallback.
+/// Maps a signer whose signature verified but whose chain failed the policy or reached no bundled
+/// Apple root onto the config-gated trust arms. Shared by the strict path and the wire-order fallback.
 private func chainVerdict(signer: Certificate, config: ParserConfig) -> SignatureVerifyResult {
     if !config.acceptSelfSignedCertificates {
         return .failed(.signatureUntrusted)
@@ -210,31 +184,90 @@ private func classifyInvalidBlock(_ reason: String) -> TamperReason {
     return .signatureCryptoFailure
 }
 
+/// Judged on the signer alone; Android also requires it to be the only embedded certificate.
 private func isSelfIssued(_ cert: Certificate) -> Bool {
     cert.issuer == cert.subject
 }
 
-/// A `VerifierPolicy` that always meets policy. The chain-building algorithm in `Verifier` still
-/// requires the chain to reach a trust root, so this does not weaken the "reaches Apple" check;
-/// it only drops the expiry / extended-key-usage style policy checks `RFC5280Policy` would apply,
-/// mirroring Android's no-revocation, lenient stance.
-///
-/// `verifyingCriticalExtensions` lists the standard X.509 criticals (BasicConstraints, KeyUsage,
-/// ExtendedKeyUsage, NameConstraints) so the `Verifier` does not reject an otherwise-valid chain
-/// merely because a CA cert marks BasicConstraints critical (which Apple's WWDR chain and any
-/// conformant CA does). Declaring them "understood" while still returning `.meetsPolicy` is the
-/// intentional lenient posture: we accept the chain's structure and only require that it reaches
-/// a bundled Apple root.
-private struct PermissivePolicy: VerifierPolicy {
-    let verifyingCriticalExtensions: [ASN1ObjectIdentifier] = [
-        .X509ExtensionID.basicConstraints,
-        .X509ExtensionID.keyUsage,
-        .X509ExtensionID.extendedKeyUsage,
-        .X509ExtensionID.nameConstraints,
-    ]
+/// Most certificates a signature may embed, Android's cap; it bounds the library's path search.
+private let maxEmbeddedCertificates = 8
+
+/// False if the signature embeds too many certificates, or two with the same subject and key but
+/// different alternative names (which the library's loop check would treat as distinct paths).
+private func embeddedCertificatesWithinLimits(_ signatureBytes: [UInt8]) -> Bool {
+    guard let signedData = signedDataAsVerified(signatureBytes) else { return true }
+    let tag = ASN1Identifier(tagWithNumber: 0, tagClass: .contextSpecific)
+    guard let field = signedData.first(where: { $0.identifier == tag }),
+        let nodes = constructedChildren(of: field)
+    else {
+        return true
+    }
+    if nodes.count > maxEmbeddedCertificates { return false }
+    let certificates = nodes.compactMap { try? Certificate(derEncoded: $0) }
+    for (index, first) in certificates.enumerated() {
+        for second in certificates[(index + 1)...] {
+            let sameKey = first.subject == second.subject && first.publicKey == second.publicKey
+            if sameKey && sanBytes(first) != sanBytes(second) { return false }
+        }
+    }
+    return true
+}
+
+/// The SignedData fields as `CMS.isValidSignature` reads them: parsed as BER, then re-encoded to
+/// definite lengths. Nil only for a blob the library refuses too.
+private func signedDataAsVerified(_ signatureBytes: [UInt8]) -> [ASN1Node]? {
+    guard let root = try? BER.parse(signatureBytes),
+        let contentInfo = constructedChildren(of: root), contentInfo.count == 2,
+        let explicit = constructedChildren(of: contentInfo[1]), explicit.count == 1
+    else {
+        return nil
+    }
+    var serializer = DER.Serializer()
+    serializer.serialize(explicit[0])
+    guard let signedData = try? BER.parse(serializer.serializedBytes) else { return nil }
+    return constructedChildren(of: signedData)
+}
+
+private func sanBytes(_ cert: Certificate) -> ArraySlice<UInt8>? {
+    cert.extensions[oid: .X509ExtensionID.subjectAlternativeName]?.value
+}
+
+/// Chain policy: RFC 5280 constraints, v3 issuers with certificate-signing key usage when present, and
+/// every certificate but the anchor valid at `now`. No revocation; the anchor itself is not checked.
+private struct ChainPolicy: VerifierPolicy {
+    let now: Date
+    // Dates are checked below, so the library's own check is off; swap it for `RFC5280Policy()` to use it.
+    private let rfc5280 = RFC5280Policy.withValidityCheckDisabled()
+
+    // Extended key usage is accepted unchecked; key usage is checked on issuers only.
+    var verifyingCriticalExtensions: [ASN1ObjectIdentifier] {
+        rfc5280.verifyingCriticalExtensions + [.X509ExtensionID.extendedKeyUsage]
+    }
 
     func chainMeetsPolicyRequirements(chain: UnverifiedCertificateChain) async -> PolicyEvaluationResult {
-        .meetsPolicy
+        if case .failsToMeetPolicy(let reason) = rfc5280.chainMeetsPolicyRequirements(chain: chain) {
+            return .failsToMeetPolicy(reason: reason)
+        }
+        let anchor = chain.count - 1
+        for (index, cert) in chain.enumerated() where index < anchor {
+            if now < cert.notValidBefore || now > cert.notValidAfter {
+                return .failsToMeetPolicy(reason: "certificate is outside its validity period")
+            }
+            if index == 0 { continue }
+            // Only v3 certificates can carry the basicConstraints an issuer needs.
+            if cert.version != .v3 {
+                return .failsToMeetPolicy(reason: "issuer is not a version 3 certificate")
+            }
+            switch Result(catching: { try cert.extensions.keyUsage }) {
+            case .failure:
+                return .failsToMeetPolicy(reason: "undecodable key usage on an issuer")
+            case .success(let usage?) where !usage.keyCertSign:
+                return .failsToMeetPolicy(reason: "issuer key usage does not allow certificate signing")
+            case .success:
+                break
+            }
+        }
+        return .meetsPolicy
     }
 }
 

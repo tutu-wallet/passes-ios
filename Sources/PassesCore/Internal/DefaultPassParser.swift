@@ -96,7 +96,10 @@ internal struct DefaultPassParser: PassParser {
                 ? .cont(.unsigned)
                 : .halt(.tampered(reason: .signatureCryptoFailure))
         }
-        switch verifySignature(signatureBytes: signatureBytes, manifestBytes: manifestBytes, config: config) {
+        let verdict = verifySignature(
+            signatureBytes: signatureBytes, manifestBytes: manifestBytes, config: config,
+            now: currentVerificationTime())
+        switch verdict {
         case .ok(let status): return .cont(status)
         case .failed(let reason): return .halt(.tampered(reason: reason))
         }

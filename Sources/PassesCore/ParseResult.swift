@@ -14,7 +14,8 @@ public enum TamperReason: Sendable, Equatable {
     case manifestSignatureMismatch
     /// A file's SHA-1 hash in `manifest.json` did not match the file's actual contents.
     case fileHashMismatch
-    /// The signature blob is structurally a PKCS#7 envelope but cryptographically malformed.
+    /// The signature blob is not a well-formed PKCS#7 envelope, or it embeds more certificates than
+    /// the parser accepts.
     case signatureCryptoFailure
     /// The CMS / PKCS#7 envelope parsed cleanly but the verifier could not pair it
     /// with a signing certificate. Two shapes reach this arm:
@@ -35,8 +36,8 @@ public enum TamperReason: Sendable, Equatable {
     /// to a corrupted blob, which bought the bug months of unflagged production
     /// exposure.
     case signerCertificateMissing
-    /// The signature verified, but its chain reaches no bundled Apple anchor and
-    /// `ParserConfig.acceptSelfSignedCertificates` is off. A policy refusal, not a crypto failure.
+    /// The signature verified, but no chain that meets the rules reaches a bundled Apple anchor, and
+    /// `ParserConfig.acceptSelfSignedCertificates` is off.
     case signatureUntrusted
 }
 

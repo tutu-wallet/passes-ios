@@ -95,7 +95,8 @@ struct AppleTrustAnchorsTests {
             trustAnchors: try AppleTrustAnchors.trustAnchors().filter {
                 $0.subject.description.contains("G2") || $0.subject.description.contains("G3")
             },
-            knownIntermediates: [try wwdrG4()]
+            knownIntermediates: [try wwdrG4()],
+            now: AppleSignedFixture.pinnedTime
         )
         #expect(result == .ok(.certChainIncomplete))
     }
