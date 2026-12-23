@@ -59,6 +59,8 @@ Two surfaces off the detail surface may show a pass's face without `PassFront`'s
 - supplied text outside the face is bidi-isolated and clipped to its own lines, and neither covers nor displaces the words or the answers;
 - apart from the words, nothing the host writes reads as verified, and it draws no tick, shield, seal or other mark of approval on the surface or in a window opened from it. An explanation, below, may say what the words mean.
 
+On an import surface the control that saves the pass may differ by status in its style and its label, since the words are in view at every status. The label states no status, an unverified pass's control never looks more affirming than a verified one's, what the control does is the same, and the bounds above hold for it too. Nothing else there varies by status but the explanation control below. Android lets the whole import confirm differ.
+
 **An explanation beside the words.** A control beside the words may open an explanation of them in a window of its own:
 
 - The words stay whole and in view, as one accessibility element whose label is the words and nothing else. Where the words are the control, the icon is hidden from VoiceOver and what a tap does is said as a hint or an action. An icon that is a control of its own has a label that says there is more to read and names no status.
