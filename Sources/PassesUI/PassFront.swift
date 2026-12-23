@@ -2,8 +2,9 @@ import PassesCore
 import PassesUICore
 import SwiftUI
 
-/// The front of a pass, by `Pass.type`. Long labels and values are cut and a row holds eight fields; `Pass`
-/// and `PassBack` keep the whole text. A host that turns off a badge or overlay states it itself (ADR 0003 D5).
+/// The front of a pass, by `Pass.type`; a boarding pass draws its first two primary fields. Long labels and
+/// values are cut and a row holds eight fields; `Pass` and `PassBack` keep the whole text. A host that turns
+/// off a badge or overlay states it itself (ADR 0003 D5).
 public struct PassFront: View {
     let pass: Pass
     let signatureStatus: SignatureStatus
@@ -87,9 +88,7 @@ private struct PassFrontSurface: View {
             switch pass.type {
             case .boardingPass:
                 BoardingPassBody(fields: fields, foreground: fg, label: lbl)
-            case .eventTicket:
-                EventTicketBody(fields: fields, foreground: fg, label: lbl)
-            case .coupon, .storeCard, .generic:
+            case .eventTicket, .coupon, .storeCard, .generic:
                 GenericBody(fields: fields, foreground: fg, label: lbl)
             }
             if let barcode = pass.barcode {
@@ -132,22 +131,6 @@ private struct BoardingPassBody: View {
         if !fields.auxiliary.isEmpty {
             SecondaryRow(fields: fields.auxiliary, foreground: foreground, label: label)
         }
-    }
-}
-
-private struct EventTicketBody: View {
-    let fields: PassFields
-    let foreground: Color
-    let label: Color
-
-    var body: some View {
-        HeaderRow(fields: fields.header, foreground: foreground, label: label)
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(fields.primary.enumerated()), id: \.offset) { _, field in
-                FieldCell(field: field, foreground: foreground, label: label, style: .primary)
-            }
-        }
-        SecondaryRow(fields: fields.secondary, foreground: foreground, label: label)
     }
 }
 

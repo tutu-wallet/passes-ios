@@ -15,7 +15,7 @@ The colour of an item's face or pass tile has one of four sources, and none depe
 
 **The verified-band confusion class (C1/C2) stays closed:**
 
-1. No item colour presents as verified. No list item of any class carries a signature affordance (`passes-ui-6`, condition 1). The only colour keyed to a status is that of `PassFront`'s badge, and it stays on the badge.
+1. No item colour presents as verified. No list item of any class carries a signature affordance (`passes-ui-6`, condition 1). The only colours keyed to a status are that of `PassFront`'s badge, which stays on the badge, and, on an import surface, that of the control that saves the pass (`passes-ui-6`).
 2. Signature status is stated in words, off the list: on `PassFront`'s badge, on an import surface, on a surface shown straight after a save, or in the host's row on the detail surface. Text, not chrome, so a colour cannot imitate it.
 3. No item colour attests a provenance. A class colour is a default the user can override. Any pass file can declare an issuer's colour, and a file supplies both inputs of a palette tint. Nothing may be inferred from any of them.
 

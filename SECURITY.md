@@ -197,7 +197,11 @@ bounds set there apply in full, with the tests a host owes. `docs/adr/passes-ui-
   - They are drawn whole and unjoined, beside no tick, shield, seal or other mark of approval,
     and never appear in a list.
   - Nothing else on the screen varies with status, and no pass is routed by status to a path
-    that states none before the save. One exception, on an import screen only: a control beside
+    that states none before the save. The first rule has two exceptions, on an import screen
+    only, where the words are in view at every status. The control that saves the pass may differ
+    by status in its style and its label: the label states no status, nothing on it reads as
+    verified, it bears no mark of approval, an unverified pass's never looks more affirming than
+    a verified one's, and what it does is the same. A control beside
     the words may open an explanation of them, at every unverified status or at none, and never
     for a verified pass. The words stay whole and are read by VoiceOver on their own. The
     explanation is the same sentence at each status that has it, takes nothing from the file,
