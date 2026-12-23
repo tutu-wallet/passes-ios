@@ -159,6 +159,24 @@ struct SafeArchiveExtractorTests {
         }
     }
 
+    @Test(arguments: ["/", "../\u{301}evil.json", "a\\\u{301}evil.json", "C:\u{301}evil.json"])
+    func unsafeNamesAreJudgedPerScalar(name: String) {
+        if case .failure(let reason) = extract(ZipBuilder.build([ZipBuilder.File(name, "{}")])) {
+            #expect(reason == .notAZipArchive)
+        } else {
+            Issue.record("expected a refusal")
+        }
+    }
+
+    @Test(arguments: ["a\0.json", "..\0", "a\n.json", "a\u{1F}.json", "a\u{7F}.json"])
+    func controlCharactersInNamesAreRefused(name: String) {
+        guard case .failure(let reason) = extract(ZipBuilder.build([ZipBuilder.File(name, "{}")])) else {
+            Issue.record("expected failure")
+            return
+        }
+        #expect(reason == .notAZipArchive)
+    }
+
     @Test func pathTraversalRejected() {
         let archive = ZipBuilder.build([ZipBuilder.File("../evil.json", "{}")])
         if case .failure(let reason) = extract(archive) {

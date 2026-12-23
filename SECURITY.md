@@ -32,6 +32,21 @@ Implementations of the public protocols in this package MUST uphold:
   Hashes and the signature are over each entry's bytes as shipped. An archive
   read from a stream stops being read once it passes the size cap, whatever
   size the source declares.
+- **Bundles of archives are capped at the outer layer.** A `.pkpasses` file is a
+  ZIP of ZIPs, and the per-archive limits above bound only one archive.
+  `PassBundleReader` applies `BundleConfig` caps (entry count, per-entry and
+  cumulative decompressed bytes, outer compressed bytes) before the entry that
+  passes one is handed over, and delivers each inner archive as bytes for the caller
+  to run through `PassParser`, so the single-archive hardening and signature
+  check run unchanged on every inner pass. Entry names reach only the sink and
+  the allowlist, never a result.
+- **The streaming ZIP reader treats its input as untrusted.** `ZipStreamReader`, which
+  the bundle reader is built on, holds one entry's bytes at a time, stops inflating when a
+  cap is passed, checks each entry's CRC-32 and sizes, and then requires the
+  central directory and end record to match the entries. A truncated or
+  inconsistent archive never reads as complete. Entries delivered before a
+  refusal stay delivered, so a caller that needs all or nothing stages them.
+  What it accepts is one archive (`docs/adr/zip-reader-1.md`).
 - **No content in logs.** Telemetry uses enum-only signatures; pass content
   and PII are never logged or sent to a network.
 - **What Apple-verified means.** The signature checks out and its certificate chains to a bundled
