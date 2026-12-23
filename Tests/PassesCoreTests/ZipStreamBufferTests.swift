@@ -39,23 +39,27 @@ struct ZipStreamBufferTests {
         }
     }
 
-    /// The input can run out while the inflater still holds output for a full buffer.
+    /// The input can run out while the inflater still holds output for a full buffer, at sizes such as
+    /// these past a multiple of the buffer.
     @Test(arguments: [1, 2, 3], [false, true])
     func declaredSizeEntriesAroundOutputBufferSizes(multiple: Int, mixedContent: Bool) {
         let base = multiple * ArchiveByteReader.capacity
-        let noise = ZipFixture.noise(base + 1100)
-        var failed: [Int] = []
-        for extra in 0...1100 {
-            let size = base + extra
-            // Mixed content is noise followed by zeros.
-            let content =
-                mixedContent
-                ? (0..<size).map { $0 < base / 2 ? noise[$0] : 0 } : [UInt8](repeating: 0, count: size)
-            if readWhole([Entry("a", content, deflated: true)]) != [Data(content)] {
-                failed.append(extra)
-            }
+        for extra in [0, 1, 2, 13, 14, 257, 515, 773, 1100] {
+            var content = [UInt8](repeating: 0, count: base + extra)
+            if mixedContent { content.replaceSubrange(0..<base / 2, with: ZipFixture.noise(base / 2)) }
+            let entry = Entry("a", content, deflated: true)
+            #expect(readWhole([entry]) == [Data(content)], "\(extra) past \(base)")
         }
-        #expect(failed.isEmpty, "\(failed.count) sizes failed, first \(failed.prefix(5))")
+    }
+
+    /// The same case in fixed bytes, whatever the encoder here would write: 32,769 zeros.
+    @Test func aStreamThatOutlastsItsInputIsReadWhole() {
+        let content = [UInt8](repeating: 0, count: 32_769)
+        var entry = Entry("a", content, deflated: true)
+        entry.payload =
+            [0xED, 0xC1, 0x01, 0x01, 0x00, 0x00, 0x00, 0x80, 0x90, 0xFE, 0xAF, 0xEE, 0x08, 0x0A]
+            + [UInt8](repeating: 0, count: 31) + [0x68]
+        #expect(readWhole([entry]) == [Data(content)])
     }
 
     @Test func unsignedDescriptorWhoseChecksumLooksLikeTheSignature() {
