@@ -60,6 +60,12 @@ internal struct DefaultPassParser: PassParser {
         case .cont(let value): locales = value
         }
 
+        // The pass's own text first, which also bounds what each table is asked to look up.
+        let tables = [LocalizedStrings.empty] + locales.values
+        guard tables.allSatisfy({ pass.textFits(config.maxPassTextChars, in: $0) }) else {
+            return limitResult(.passTextLength)
+        }
+
         let images: [ImageRole: ImageBytes]
         switch collectImages(entries) {
         case .halt(let result): return result
@@ -102,6 +108,7 @@ internal struct DefaultPassParser: PassParser {
         switch verdict {
         case .ok(let status): return .cont(status)
         case .failed(let reason): return .halt(.tampered(reason: reason))
+        case .tooManyCertificates: return .halt(limitResult(.certificateCount))
         }
     }
 
@@ -112,13 +119,17 @@ internal struct DefaultPassParser: PassParser {
             return (locale, entry.bytes)
         }
         if stringsEntries.count > config.maxLocaleCount {
-            return .halt(.malformed(reason: .resourceLimitExceeded(limit: .localeCount)))
+            return .halt(limitResult(.localeCount))
+        }
+        if stringsEntries.contains(where: { $0.locale.utf16.count > config.maxNameChars }) {
+            return .halt(limitResult(.nameLength))
         }
         // A locale whose .strings does not parse is dropped, not fatal: its bytes already passed
         // the manifest and signature checks, so only its text is lost.
         var map: [PassLocale: LocalizedStrings] = [:]
+        var read = 0
         for entry in stringsEntries {
-            switch parseStrings(entry.bytes, config: config) {
+            switch parseStrings(entry.bytes, config: config, read: &read) {
             case .ok(let strings): map[PassLocale(entry.locale)] = strings
             case .failed(let failure):
                 if let halt = stringsFailureHaltOrNil(failure) { return .halt(halt) }
@@ -156,7 +167,7 @@ internal struct DefaultPassParser: PassParser {
         let exceedsAxis = dim.width > limit || dim.height > limit
         let exceedsProduct = !exceedsAxis && dim.width * dim.height > limit
         guard exceedsAxis || exceedsProduct else { return nil }
-        return .malformed(reason: .resourceLimitExceeded(limit: .imagePixelCount))
+        return limitResult(.imagePixelCount)
     }
 }
 
@@ -181,17 +192,25 @@ private func passJsonFailureToResult(_ failure: PassJsonFailure) -> ParseResult 
     switch failure {
     case .missing: return .malformed(reason: .missingPassJson)
     case .invalidJson, .invalidShape: return .malformed(reason: .invalidPassJson)
-    case .jsonDepthExceeded: return .malformed(reason: .resourceLimitExceeded(limit: .jsonDepth))
-    case .jsonStringTooLong: return .malformed(reason: .resourceLimitExceeded(limit: .jsonStringSize))
+    case .jsonDepthExceeded: return limitResult(.jsonDepth)
+    case .jsonStringTooLong: return limitResult(.jsonStringSize)
+    case .textTooLong(let limit): return limitResult(limit)
     case .unknownFormatVersion(let version): return .unsupported(reason: .formatVersion(version: version))
     case .unknownPassStyle(let raw): return .unsupported(reason: .unknownPassStyle(raw: raw))
     }
 }
 
+private func limitResult(_ limit: ResourceLimit) -> ParseResult {
+    .malformed(reason: .resourceLimitExceeded(limit: limit))
+}
+
 /// The resource-limit trip still fails the pass; a structural failure only drops the locale.
 private func stringsFailureHaltOrNil(_ failure: StringsFailure) -> ParseResult? {
     switch failure {
-    case .valueTooLong: return .malformed(reason: .resourceLimitExceeded(limit: .jsonStringSize))
+    case .valueTooLong: return limitResult(.jsonStringSize)
+    case .textTooLong: return limitResult(.valueLength)
+    case .tooManyEntries: return limitResult(.stringsEntryCount)
+    case .tooMuchText: return limitResult(.stringsSize)
     case .invalidEncoding, .unterminatedString, .unterminatedComment, .badStructure, .badEscape:
         return nil
     }

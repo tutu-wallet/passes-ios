@@ -10,6 +10,8 @@ import SwiftUI
 ///
 /// Mirror of Android's `is.walt.passes.ui.BarcodeView` (which uses ZXing on
 /// JVM). See `docs/adr/passes-ui-1.md` for the CoreImage substitution.
+///
+/// Where no code can be drawn the blank says so to VoiceOver, and the alt text stays.
 public struct BarcodeView: View {
     let barcode: Barcode
 
@@ -25,22 +27,28 @@ public struct BarcodeView: View {
             }
         }()
         VStack(spacing: 8) {
-            if let cgImage = BarcodeRenderer.cgImage(message: barcode.message, format: barcode.format) {
+            if let cgImage = BarcodeRenderer.cgImage(barcode: barcode) {
                 Image(decorative: cgImage, scale: 1, orientation: .up)
                     .interpolation(.none)
                     .resizable()
                     .scaledToFit()
                     .frame(minWidth: minWidth, minHeight: minHeight)
-                    .accessibilityLabel(Text(barcode.altText ?? ""))
+                    .accessibilityLabel(Text(Self.codeDescription(altText: barcode.altText, drawn: true)))
             } else {
                 Color.clear
                     .frame(minWidth: minWidth, minHeight: minHeight)
+                    .accessibilityElement()
+                    .accessibilityLabel(Text(Self.codeDescription(altText: barcode.altText, drawn: false)))
             }
             if let alt = barcode.altText, !alt.isEmpty {
                 Text(alt)
                     .font(.caption)
             }
         }
+    }
+
+    static func codeDescription(altText: String?, drawn: Bool) -> String {
+        drawn ? altText ?? "" : ScannableCodePanel.failureDescription
     }
 }
 
@@ -50,8 +58,9 @@ public struct BarcodeView: View {
 /// `passes-ui-1` documents the substitution.
 internal enum BarcodeRenderer {
 
-    static func cgImage(message: String, format: BarcodeFormat) -> CGImage? {
-        let data = Data(message.utf8)
+    static func cgImage(barcode: Barcode) -> CGImage? {
+        guard let data = PassBarcodeBytes.bytes(for: barcode) else { return nil }
+        let format = barcode.format
         let filter = ciFilter(for: format)
         filter?.setValue(data, forKey: "inputMessage")
         if format == .qr {

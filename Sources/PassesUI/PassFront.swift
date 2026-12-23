@@ -2,12 +2,8 @@ import PassesCore
 import PassesUICore
 import SwiftUI
 
-/// Renders the front of a pass. Layout switches on `Pass.type` (boarding pass,
-/// event ticket, generic/coupon/store-card). Mirror of Android's
-/// `is.walt.passes.ui.PassFront`.
-///
-/// `showSignatureBadge` and `showExpiredOverlay` are the bounded host opt-outs (ADR 0003 D5); a host
-/// that opts out states the signal itself, the badge's in the words `signatureStatusWords` returns.
+/// The front of a pass, by `Pass.type`. Long labels and values are cut and a row holds eight fields; `Pass`
+/// and `PassBack` keep the whole text. A host that turns off a badge or overlay states it itself (ADR 0003 D5).
 public struct PassFront: View {
     let pass: Pass
     let signatureStatus: SignatureStatus
@@ -46,7 +42,7 @@ public struct PassFront: View {
             PassFrontSurface(
                 pass: pass,
                 band: band,
-                strings: strings,
+                fields: pass.frontFields.resolved(in: strings),
                 userLabel: userLabel,
                 locale: locale,
                 showSignatureBadge: showSignatureBadge
@@ -68,7 +64,8 @@ public struct PassFront: View {
 private struct PassFrontSurface: View {
     let pass: Pass
     let band: SignatureBand
-    let strings: LocalizedStrings
+    /// Already looked up, so no cell holds the strings table.
+    let fields: PassFields
     let userLabel: String?
     let locale: PassLocale
     let showSignatureBadge: Bool
@@ -89,11 +86,11 @@ private struct PassFrontSurface: View {
             }
             switch pass.type {
             case .boardingPass:
-                BoardingPassBody(fields: pass.frontFields, strings: strings, foreground: fg, label: lbl)
+                BoardingPassBody(fields: fields, foreground: fg, label: lbl)
             case .eventTicket:
-                EventTicketBody(fields: pass.frontFields, strings: strings, foreground: fg, label: lbl)
+                EventTicketBody(fields: fields, foreground: fg, label: lbl)
             case .coupon, .storeCard, .generic:
-                GenericBody(fields: pass.frontFields, strings: strings, foreground: fg, label: lbl)
+                GenericBody(fields: fields, foreground: fg, label: lbl)
             }
             if let barcode = pass.barcode {
                 HStack {
@@ -114,17 +111,15 @@ private struct PassFrontSurface: View {
 
 private struct BoardingPassBody: View {
     let fields: PassFields
-    let strings: LocalizedStrings
     let foreground: Color
     let label: Color
 
     var body: some View {
-        HeaderRow(fields: fields.header, strings: strings, foreground: foreground, label: label)
+        HeaderRow(fields: fields.header, foreground: foreground, label: label)
         HStack {
             ForEach(Array(fields.primary.prefix(2).enumerated()), id: \.offset) { index, field in
                 FieldCell(
                     field: field,
-                    strings: strings,
                     foreground: foreground,
                     label: label,
                     style: .primary,
@@ -133,61 +128,58 @@ private struct BoardingPassBody: View {
                 .frame(maxWidth: .infinity, alignment: index == 1 ? .trailing : .leading)
             }
         }
-        SecondaryRow(fields: fields.secondary, strings: strings, foreground: foreground, label: label)
+        SecondaryRow(fields: fields.secondary, foreground: foreground, label: label)
         if !fields.auxiliary.isEmpty {
-            SecondaryRow(fields: fields.auxiliary, strings: strings, foreground: foreground, label: label)
+            SecondaryRow(fields: fields.auxiliary, foreground: foreground, label: label)
         }
     }
 }
 
 private struct EventTicketBody: View {
     let fields: PassFields
-    let strings: LocalizedStrings
     let foreground: Color
     let label: Color
 
     var body: some View {
-        HeaderRow(fields: fields.header, strings: strings, foreground: foreground, label: label)
+        HeaderRow(fields: fields.header, foreground: foreground, label: label)
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(fields.primary.enumerated()), id: \.offset) { _, field in
-                FieldCell(field: field, strings: strings, foreground: foreground, label: label, style: .primary)
+                FieldCell(field: field, foreground: foreground, label: label, style: .primary)
             }
         }
-        SecondaryRow(fields: fields.secondary, strings: strings, foreground: foreground, label: label)
+        SecondaryRow(fields: fields.secondary, foreground: foreground, label: label)
     }
 }
 
 private struct GenericBody: View {
     let fields: PassFields
-    let strings: LocalizedStrings
     let foreground: Color
     let label: Color
 
     var body: some View {
-        HeaderRow(fields: fields.header, strings: strings, foreground: foreground, label: label)
+        HeaderRow(fields: fields.header, foreground: foreground, label: label)
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(fields.primary.enumerated()), id: \.offset) { _, field in
-                FieldCell(field: field, strings: strings, foreground: foreground, label: label, style: .primary)
+                FieldCell(field: field, foreground: foreground, label: label, style: .primary)
             }
         }
-        SecondaryRow(fields: fields.secondary, strings: strings, foreground: foreground, label: label)
+        SecondaryRow(fields: fields.secondary, foreground: foreground, label: label)
         if !fields.auxiliary.isEmpty {
-            SecondaryRow(fields: fields.auxiliary, strings: strings, foreground: foreground, label: label)
+            SecondaryRow(fields: fields.auxiliary, foreground: foreground, label: label)
         }
     }
 }
 
 private struct HeaderRow: View {
     let fields: [PassField]
-    let strings: LocalizedStrings
     let foreground: Color
     let label: Color
 
     var body: some View {
-        if !fields.isEmpty {
+        ForEach(Array(fields.rows.enumerated()), id: \.offset) { _, row in
             HStack(spacing: 16) {
-                ForEach(Array(fields.enumerated()), id: \.offset) { _, field in
-                    FieldCell(field: field, strings: strings, foreground: foreground, label: label, style: .header)
+                ForEach(Array(row.enumerated()), id: \.offset) { _, field in
+                    FieldCell(field: field, foreground: foreground, label: label, style: .header)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -197,19 +189,69 @@ private struct HeaderRow: View {
 
 private struct SecondaryRow: View {
     let fields: [PassField]
-    let strings: LocalizedStrings
     let foreground: Color
     let label: Color
 
     var body: some View {
-        if !fields.isEmpty {
+        ForEach(Array(fields.rows.enumerated()), id: \.offset) { _, row in
             HStack(spacing: 16) {
-                ForEach(Array(fields.enumerated()), id: \.offset) { _, field in
-                    FieldCell(field: field, strings: strings, foreground: foreground, label: label, style: .secondary)
+                ForEach(Array(row.enumerated()), id: \.offset) { _, field in
+                    FieldCell(field: field, foreground: foreground, label: label, style: .secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
+    }
+}
+
+extension [PassField] {
+    /// The fields in the rows they are laid out side by side in.
+    var rows: [ArraySlice<PassField>] {
+        stride(from: 0, to: count, by: FrontText.fieldsPerRow).map {
+            self[$0..<Swift.min($0 + FrontText.fieldsPerRow, count)]
+        }
+    }
+}
+
+/// How much of a field the front draws.
+enum FrontText {
+    static let labelUnits = 128
+    static let valueUnits = 128
+    static let fieldsPerRow = 8
+
+    /// `text` cut to `limit`; direction isolates left open by the cut are closed inside their own isolate.
+    static func cut(_ text: String, to limit: Int) -> String {
+        guard text.utf16.count > limit else { return text }
+        let kept = TextBounds.shortened(text, to: limit).dropLast()
+        var open = 0
+        for scalar in kept.unicodeScalars {
+            if (0x2066...0x2068).contains(scalar.value) { open += 1 }
+            if scalar.value == 0x2069, open > 0 { open -= 1 }
+        }
+        return isolated(kept + String(repeating: "\u{2069}", count: open)) + TextBounds.ellipsis
+    }
+}
+
+extension PassField {
+    func resolved(in strings: LocalizedStrings) -> PassField {
+        PassField(
+            key: key, label: strings.lookupOrSelf(label), value: strings.lookupOrSelf(value),
+            textAlignment: textAlignment)
+    }
+
+    var onFront: PassField {
+        PassField(
+            key: key, label: label.map { FrontText.cut($0, to: FrontText.labelUnits) },
+            value: FrontText.cut(value, to: FrontText.valueUnits), textAlignment: textAlignment)
+    }
+}
+
+extension PassFields {
+    fileprivate func resolved(in strings: LocalizedStrings) -> PassFields {
+        let one = { (field: PassField) in field.resolved(in: strings).onFront }
+        return PassFields(
+            header: header.map(one), primary: primary.map(one), secondary: secondary.map(one),
+            auxiliary: auxiliary.map(one))
     }
 }
 
@@ -221,15 +263,12 @@ private enum FieldCellStyle {
 
 private struct FieldCell: View {
     let field: PassField
-    let strings: LocalizedStrings
     let foreground: Color
     let label: Color
     let style: FieldCellStyle
     var align: HorizontalAlignment = .leading
 
     var body: some View {
-        let displayLabel = strings.lookupOrSelf(field.label)
-        let displayValue = strings.lookupOrSelf(field.value)
         let textAlignment: SwiftUI.TextAlignment = {
             switch field.textAlignment {
             case .left, .natural: return .leading
@@ -238,14 +277,14 @@ private struct FieldCell: View {
             }
         }()
         VStack(alignment: align, spacing: 2) {
-            if let lbl = displayLabel, !lbl.isEmpty {
+            if let lbl = field.label, !lbl.isEmpty {
                 Text(lbl)
                     .font(.caption2)
                     .foregroundColor(label)
                     .multilineTextAlignment(textAlignment)
                     .frame(maxWidth: .infinity, alignment: alignmentFor(textAlignment))
             }
-            Text(displayValue)
+            Text(field.value)
                 .font(valueFont)
                 .foregroundColor(foreground)
                 .multilineTextAlignment(textAlignment)

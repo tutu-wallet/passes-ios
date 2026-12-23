@@ -81,7 +81,7 @@ private struct TopLevelKeyScanner {
     }
 }
 
-private func decodeJsonStringBody(_ raw: [UInt8]) -> String {
+package func decodeJsonStringBody(_ raw: [UInt8]) -> String {
     guard raw.contains(0x5C) else { return utf8String(raw) }
     var units: [UInt16] = []
     var i = 0

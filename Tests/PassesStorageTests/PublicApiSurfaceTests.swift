@@ -93,7 +93,7 @@ struct PublicApiSurfaceTests {
     }
 
     @Test func passUpdateRejectedKindArms() {
-        #expect(PassUpdateRejectedKind.allCases == [.labelTooLong, .archiveEmpty, .archiveOversized])
+        #expect(PassUpdateRejectedKind.allCases == [.labelTooLong, .archiveEmpty, .archiveOversized, .textOversized])
     }
 
     @Test func unknownStorageFailureKindCoversTheDocumentedFiveBuckets() {

@@ -14,8 +14,8 @@ public enum TamperReason: Sendable, Equatable {
     case manifestSignatureMismatch
     /// A file's SHA-1 hash in `manifest.json` did not match the file's actual contents.
     case fileHashMismatch
-    /// The signature blob is not a well-formed PKCS#7 envelope, or it embeds more certificates than
-    /// the parser accepts.
+    /// The signature blob is not a well-formed PKCS#7 envelope, or embeds one subject and key twice
+    /// under different alternative names.
     case signatureCryptoFailure
     /// The CMS / PKCS#7 envelope parsed cleanly but the verifier could not pair it
     /// with a signing certificate. Two shapes reach this arm:
@@ -66,6 +66,16 @@ public enum ResourceLimit: Sendable, CaseIterable {
     case localeCount
     /// The sum of every entry's decompressed bytes passed `ParserConfig.maxInflatedBytes`.
     case inflatedSize
+    /// A name over `maxNameChars`, or a JSON key or entry name over the fixed byte or mark limits,
+    /// which `limitFrom` does not return.
+    case nameLength
+    case valueLength
+    case stringsEntryCount
+    case stringsSize
+    case certificateCount
+    case jsonKeyCount
+    case fieldCount
+    case passTextLength
 }
 
 public enum UnsupportedReason: Sendable, Equatable {

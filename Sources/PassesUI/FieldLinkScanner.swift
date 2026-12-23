@@ -63,10 +63,13 @@ public enum FieldLinkScanner {
         " ", "\u{00A0}", "\u{2007}", "\u{2009}", "\u{202F}", "-", "(", ")", "+",
     ]
 
+    private static let maxLinks = 64
+
     private static let mirrorLabels: Set<String> = ["www", "m", "mb", "mobile"]
 
     public static func scan(_ fieldValue: String, source: SourceField) -> [LinkSpan] {
-        if containsFieldHazard(fieldValue) { return [] }
+        // Limits are applied before the text is compared.
+        if containsFieldHazard(fieldValue) || !TextBounds.hasBoundedMarkRuns(fieldValue) { return [] }
 
         let urls = cleanMatches(in: fieldValue, urlRegex).map { match in
             LinkSpan(
@@ -120,8 +123,8 @@ public enum FieldLinkScanner {
         let found = urls + emails + phones
         if found.isEmpty { return [] }
         let boundaries = characterBoundaries(fieldValue)
-        return found.filter { boundaries[$0.start] && boundaries[$0.endExclusive] }
-            .sorted { $0.start < $1.start }
+        let whole = found.filter { boundaries[$0.start] && boundaries[$0.endExclusive] }
+        return Array(whole.sorted { $0.start < $1.start }.prefix(maxLinks))
     }
 
     /// Which UTF-16 offsets of `text` fall between two `Character`s, its ends included.
@@ -203,7 +206,24 @@ public enum FieldLinkScanner {
     }
 
     private static func cleanMatches(in text: String, _ regex: NSRegularExpression) -> [RegexMatch] {
-        regexMatches(in: text, regex: regex).filter { !containsRenderingHazard($0.value) }
+        // An address in or running on to an ellipsis may be cut short.
+        let cutShort = offsetsRunningToEllipsis(text)
+        return regexMatches(in: text, regex: regex).filter { match in
+            !containsRenderingHazard(match.value) && !match.value.unicodeScalars.contains("\u{2026}")
+                && cutShort?[match.endExclusive] != true
+        }
+    }
+
+    /// Per UTF-16 offset, whether an ellipsis follows before any white space; nil where there is none.
+    private static func offsetsRunningToEllipsis(_ text: String) -> [Bool]? {
+        guard text.unicodeScalars.contains("\u{2026}") else { return nil }
+        let units = Array(text.utf16)
+        var reaches = [Bool](repeating: false, count: units.count + 1)
+        for index in units.indices.reversed() {
+            let space = Unicode.Scalar(units[index])?.properties.isWhitespace == true
+            reaches[index] = units[index] == 0x2026 || (!space && reaches[index + 1])
+        }
+        return reaches
     }
 
     // The patterns are constants, so a failure here is a programming error caught by every test run.

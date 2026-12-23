@@ -41,7 +41,11 @@ enum GrdbPassStore {
             let summary = summary(from: row)
         else { return nil }
 
-        let base = try PassBlob.decode(row["pass_json"])
+        let base = StoredTextBounds.total(try PassBlob.decode(row["pass_json"]))
+        // A locale whose substitutions take the text over the total is left out.
+        let locales = try readLocales(passId: id, db).filter {
+            base.textFits(ParserConfig.defaultMaxPassTextChars, in: $0.value)
+        }
         let pass = Pass(
             type: base.type,
             serialNumber: base.serialNumber,
@@ -54,7 +58,7 @@ enum GrdbPassStore {
             backFields: base.backFields,
             barcode: base.barcode,
             images: try readImages(passId: id, db),
-            locales: try readLocales(passId: id, db)
+            locales: locales
         )
         return StoredPass(
             id: summary.id,
@@ -183,9 +187,9 @@ enum GrdbPassStore {
         return PassSummary(
             id: PassRecordId(row["id"]),
             type: type,
-            serialNumber: row["serial_number"],
-            organizationName: row["organization_name"],
-            description: row["description"],
+            serialNumber: StoredTextBounds.name(row["serial_number"]),
+            organizationName: StoredTextBounds.name(row["organization_name"]),
+            description: StoredTextBounds.name(row["description"]),
             expirationDate: expiration.map(PassInstant.init(epochMillis:)),
             voided: (row["voided"] as Int64) != 0,
             signatureStatus: SignatureStatus(kind: kind),
@@ -219,14 +223,25 @@ enum GrdbPassStore {
         }
     }
 
+    /// Over-cap tables are left out, `en` being read first so that the size budget keeps it.
     private static func readLocales(passId: PassRecordId, _ db: Database) throws -> [PassLocale: LocalizedStrings] {
         var out: [PassLocale: LocalizedStrings] = [:]
-        for row in try Row.fetchAll(
+        var chars = 0
+        let rows = try Row.fetchCursor(
             db,
-            sql: "SELECT locale_tag, strings_json FROM \(Schema.Tables.passLocales) WHERE pass_id = ?",
+            sql: "SELECT locale_tag, strings_json FROM \(Schema.Tables.passLocales) WHERE pass_id = ? "
+                + "ORDER BY locale_tag <> 'en', locale_tag",
             arguments: [passId.value]
-        ) {
-            out[PassLocale(row["locale_tag"])] = try PassBlob.decodeStrings(row["strings_json"])
+        )
+        while out.count < ParserConfig.defaultMaxLocaleCount, let row = try rows.next() {
+            let tag: String = row["locale_tag"]
+            guard tag.utf16.count <= ParserConfig.defaultMaxNameChars,
+                let strings = try PassBlob.decodeStrings(row["strings_json"])
+            else { continue }
+            let size = strings.entries.reduce(0) { $0 + $1.key.utf16.count + $1.value.utf16.count }
+            guard chars + size <= ParserConfig.defaultMaxStringsChars else { continue }
+            chars += size
+            out[PassLocale(tag)] = strings
         }
         return out
     }

@@ -201,16 +201,10 @@ public struct LocalizedStrings: Sendable, Equatable {
     /// Empty strings table. Used as the no-op fallback when a pass carries no locales.
     public static let empty = LocalizedStrings(entries: [:])
 
-    /// Looks `raw` up in this strings table; if absent, returns `raw` unchanged. This is
-    /// Apple's documented PKPASS behavior for `label`, `value`, `attributedValue`, and
-    /// `organizationName`: the field's literal text is treated as the lookup key, and a
-    /// miss falls through to the raw text.
-    ///
-    /// The "fall through to raw" path is what makes the substitution idempotent and makes
-    /// dynamic field values (ticket numbers, dates, codes) safe to pipe through this
-    /// function: they will not match any key and emerge unchanged.
+    /// The entry for `raw`, a label or value, else `raw` itself, as PKPASS substitutes.
+    /// A `raw` with too long a run of combining marks is returned without a lookup.
     public func lookupOrSelf(_ raw: String) -> String {
-        entries[raw] ?? raw
+        TextBounds.hasBoundedMarkRuns(raw) ? entries[raw] ?? raw : raw
     }
 
     /// Nullable overload of `lookupOrSelf`. Returns `nil` only when `raw` is `nil`; for
@@ -218,6 +212,18 @@ public struct LocalizedStrings: Sendable, Equatable {
     /// holding an optional `PassField.label` do not have to lift the nil-check themselves.
     public func lookupOrSelf(_ raw: String?) -> String? {
         raw.map { lookupOrSelf($0) }
+    }
+
+    /// `lookupOrSelf` for text shown as a name, such as the organisation's. An entry over the default name
+    /// limit, or holding a line break, is not used.
+    public func lookupName(_ raw: String) -> String {
+        let found = lookupOrSelf(raw)
+        let fits = found.utf16.count <= ParserConfig.defaultMaxNameChars
+        return fits && !found.unicodeScalars.contains(where: TextBounds.isLineBreak) ? found : raw
+    }
+
+    public func lookupName(_ raw: String?) -> String? {
+        raw.map { lookupName($0) }
     }
 }
 

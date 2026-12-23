@@ -63,7 +63,7 @@ private func parseManifest(_ manifestBytes: [UInt8], entryCount: Int) -> Manifes
     // Hashes and the signature stay on the bytes as shipped; only this parse reads the decoded text.
     guard let text = decodeText(manifestBytes), let utf8 = jsonUtf8(text) else { return .failed(.invalidJson) }
     // Cap names and count before the parse: a manifest with more keys than entries cannot verify.
-    if enforceJsonLimits(utf8, config: manifestLimits) != nil { return .failed(.invalidJson) }
+    if enforceJsonLimits(utf8, config: manifestLimits(entryCount: entryCount)) != nil { return .failed(.invalidJson) }
     if hasMoreTopLevelKeys(than: entryCount, utf8) { return .failed(.invalidShape) }
     let object: [String: Any]
     do {
@@ -150,4 +150,6 @@ private func constantTimeEqual(_ a: [UInt8], _ b: [UInt8]) -> Bool {
 
 private let sha1HexLength = 40
 
-private let manifestLimits = ParserConfig(maxJsonStringBytes: 1024)
+private func manifestLimits(entryCount: Int) -> ParserConfig {
+    ParserConfig(maxJsonStringBytes: 1024, maxJsonKeys: max(ParserConfig.defaultMaxJsonKeys, entryCount))
+}

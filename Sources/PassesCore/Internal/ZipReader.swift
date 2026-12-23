@@ -1,20 +1,8 @@
 import Compression
 import Foundation
 
-/// Minimal, in-memory ZIP reader. **Platform mapping**: Swift/Foundation ships no ZIP reader,
-/// so where Android leans on `java.util.zip.ZipInputStream` this hand-rolls the format over
-/// Apple's `Compression` framework. It parses the End-Of-Central-Directory record, walks the
-/// central-directory file headers, then reads each local header and inflates stored (method 0)
-/// or DEFLATE (method 8) entries. Apple's `COMPRESSION_ZLIB` is raw DEFLATE, exactly ZIP
-/// method 8.
-///
-/// Scope, mirrored against the pkpass threat model rather than a general unzip: ZIP64 and
-/// encrypted entries are rejected as `notAZipArchive`; data-descriptor entries (bit 3) are read
-/// from their central-directory sizes. Real pkpass files are small standard zips, so this is a
-/// documented, deliberate limitation rather than a gap. This reader owns the per-entry and
-/// whole-archive decompressed-size caps; `SafeArchiveExtractor` owns the archive-size, count,
-/// name and duplicate guards. Central-directory entries may alias one local header, which a
-/// streaming reader cannot see; the whole-archive cap is what bounds that shape.
+/// Minimal in-memory ZIP reader over the central directory, stored and DEFLATE only; ZIP64 and encryption
+/// are refused. It owns the name-length and inflated-size caps, `SafeArchiveExtractor` the other guards.
 internal enum ZipReader {
     /// A single central-directory entry resolved to its decompressed bytes. Order matches the
     /// central directory, which a conformant writer keeps in local-file-header order, so the
@@ -36,12 +24,12 @@ internal enum ZipReader {
         /// The decompressed bytes of every entry so far, directories included, would exceed
         /// `totalByteLimit`.
         case totalTooLarge
+        /// An entry name is longer than `ZipStreamReader.maxNameBytes`.
+        case nameTooLong
     }
 
-    /// Decodes every entry. `perEntryByteLimit` bounds each entry's decompressed size and
-    /// `totalByteLimit` their sum; both are charged against the declared size before the entry's
-    /// buffer is allocated. The reader does not enforce archive-size / entry-count / name caps -
-    /// those are the extractor's job.
+    /// Decodes every entry. Name length and both size limits are checked against the declared sizes
+    /// before a name is decoded or a buffer allocated; count and name shape are the extractor's job.
     static func read(_ data: [UInt8], perEntryByteLimit: Int64, totalByteLimit: Int64) throws -> [Entry] {
         let eocd = try findEndOfCentralDirectory(data)
         var entries: [Entry] = []
@@ -132,6 +120,7 @@ internal enum ZipReader {
         if hasZip64Sentinel {
             throw ReadError.notAZip
         }
+        if nameLen > ZipStreamReader.maxNameBytes { throw ReadError.nameTooLong }
         guard let name = decodeEntryName(Array(data[nameStart..<nameStart + nameLen]), flags: flags)
         else { throw ReadError.notAZip }
         let next = nameStart + nameLen + extraLen + commentLen

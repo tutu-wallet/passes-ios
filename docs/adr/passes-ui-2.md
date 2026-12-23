@@ -20,4 +20,19 @@ Android pins ZXing's QR character set to UTF-8 with an ECI header because ZXing 
 - `qrByteModeCeilingIsExactAtTheBoundary` pins the absence of an ECI header: its 2331-byte success arm fails if the generator ever spends capacity on one (Vision decodes both forms alike, so the round-trip suite cannot detect it). The v40-M byte-mode ceiling is therefore 2331 on iOS where Android's header lowers it to 2330.
 - Residual accepted risk: a strictly spec-conformant reader defaults ECI-less symbols to Latin-1 and shows mojibake for non-ASCII payloads. ASCII is unambiguous everywhere.
 
+## Pass barcodes follow the declared charset
+
+A pkpass barcode declares its `messageEncoding`, and `PassBarcodeBytes` writes that charset's bytes or draws no code. An ASCII message is kept and drawn whatever it declares, UTF-16 and unknown names included: its bytes are the same in every charset issuers use. A non-ASCII message must declare UTF-8, ISO-8859-1, US-ASCII or UTF-16 (`BarcodeMessageEncoding`), else it is dropped at import and not drawn from a stored row. passes-android applies that list to every message; iOS differs because it runs no charset converter for an ASCII one. A refused code leaves its alt text on screen.
+
+| Message | QR | Aztec, PDF417 | Code128 |
+|---|---|---|---|
+| ASCII, any declared charset | drawn | drawn | drawn |
+| non-ASCII, declared UTF-8 | drawn as UTF-8 | none: read back as ISO-8859-1 | none |
+| non-ASCII, declared ISO-8859-1 | drawn as ISO-8859-1 | drawn as ISO-8859-1 | none: the generator takes ASCII |
+| non-ASCII, declared US-ASCII, UTF-16 or anything else | none | none | none |
+
+ISO-8859-1 is QR's default, so those bytes need no header, and they are the ones passes-android writes. A reader that guesses the charset instead, as Vision does, can still misread some accented text in such a QR. Writing UTF-8 there would suit that reader and hand every other one bytes the issuer did not declare.
+
+`PassBarcodeCharsetTests` round-trips the other drawn cases through Vision and shows the refused writings reading back wrong.
+
 Android source: `passes-android-main/passes-ui/src/main/kotlin/is/walt/passes/ui/ScannableCardView.kt`.

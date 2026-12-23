@@ -17,6 +17,8 @@ internal enum PassJsonFailure: Equatable {
     case invalidShape
     case jsonDepthExceeded
     case jsonStringTooLong
+    /// A JSON key, the key count, or a string the decoded `Pass` would keep is over its cap.
+    case textTooLong(limit: ResourceLimit)
     case unknownFormatVersion(version: Int)
     case unknownPassStyle(raw: String)
 }
@@ -37,7 +39,25 @@ internal func decodePassJson(
     if let limitFailure = enforceJsonLimits(utf8, config: config) {
         return .failed(limitFailure)
     }
-    return parseAndMap(utf8)
+    let decoded = parseAndMap(utf8)
+    guard case .ok(let pass) = decoded else { return decoded }
+    if let limit = passTextLimit(pass, config: config) { return .failed(.textTooLong(limit: limit)) }
+    return .ok(pass.shorteningRuns())
+}
+
+/// The first text cap that a string from `pass.json` kept in `pass` breaks, names before values.
+private func passTextLimit(_ pass: Pass, config: ParserConfig) -> ResourceLimit? {
+    let front = pass.frontFields
+    let fields = [front.header, front.primary, front.secondary, front.auxiliary, pass.backFields].joined()
+    if fields.count > config.maxFields { return .fieldCount }
+    let identifying = [pass.serialNumber, pass.organizationName] + fields.map(\.key)
+    let names =
+        [pass.serialNumber, pass.description, pass.organizationName, pass.barcode?.altText].compactMap { $0 }
+        + fields.map(\.key) + fields.compactMap(\.label)
+    if names.contains(where: { $0.utf16.count > config.maxNameChars }) { return .nameLength }
+    if !identifying.allSatisfy(TextBounds.hasBoundedRuns) { return .nameLength }
+    let values = fields.map(\.value) + [pass.barcode?.message].compactMap { $0 }
+    return values.contains(where: { $0.utf16.count > config.maxValueChars }) ? .valueLength : nil
 }
 
 private func parseAndMap(_ utf8: [UInt8]) -> PassJsonDecodeResult {
@@ -213,32 +233,27 @@ private func parseFieldList(_ node: Any?) -> [PassField] {
             let key = stringField(obj, fieldKey),
             let value = primitiveString(obj[fieldValue])
         else { return nil }
-        let alignment = stringField(obj, fieldTextAlignment).flatMap { textAlignmentMap[$0] } ?? .natural
-        return PassField(key: key, label: stringField(obj, fieldLabel), value: value, textAlignment: alignment)
+        let alignment = stringField(obj, fieldTextAlignment)
+            .flatMap { TextBounds.lookup(textAlignmentMap, $0) }
+        return PassField(
+            key: key, label: stringField(obj, fieldLabel), value: value, textAlignment: alignment ?? .natural)
     }
 }
 
-/// Prefers the modern `barcodes[0]` over the legacy `barcode` scalar. A barcode entry that fails
-/// to map is dropped so a single bad entry does not kill the pass; the legacy scalar is the
-/// fallback. If neither resolves, `barcode = nil`.
+/// The first of `barcodes`, then `barcode`, that a code can be drawn for, else the first kept, so
+/// its alt text stays.
 private func parseBarcode(_ root: [String: Any]) -> Barcode? {
-    if let array = root[fieldBarcodes] as? [Any] {
-        for element in array {
-            if let obj = element as? [String: Any], let barcode = parseBarcodeNode(obj) {
-                return barcode
-            }
-        }
-    }
-    if let obj = root[fieldBarcode] as? [String: Any] {
-        return parseBarcodeNode(obj)
-    }
-    return nil
+    let nodes = (root[fieldBarcodes] as? [Any] ?? []) + [root[fieldBarcode]].compactMap { $0 }
+    let kept = nodes.lazy.compactMap { ($0 as? [String: Any]).flatMap(parseBarcodeNode) }
+    return kept.first { PassBarcodeBytes.bytes(for: $0) != nil } ?? kept.first
 }
 
 private func parseBarcodeNode(_ node: [String: Any]) -> Barcode? {
-    guard let format = stringField(node, fieldFormat).flatMap({ barcodeFormatMap[$0] }),
+    guard let format = stringField(node, fieldFormat).flatMap({ TextBounds.lookup(barcodeFormatMap, $0) }),
         let message = stringField(node, fieldMessage),
-        let encoding = stringField(node, fieldMessageEncoding)
+        let encoding = stringField(node, fieldMessageEncoding),
+        encoding.utf16.count <= ParserConfig.defaultMaxNameChars,
+        BarcodeMessageEncoding.allows(message, declaredAs: encoding)
     else { return nil }
     return Barcode(
         format: format, message: message, messageEncoding: encoding, altText: stringField(node, fieldAltText))

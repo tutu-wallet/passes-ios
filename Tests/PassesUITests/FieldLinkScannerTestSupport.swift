@@ -62,7 +62,7 @@ private func actionableTarget(_ intent: SecurityIntent) -> String {
 
 /// CPU time burned on the calling thread, in milliseconds. Unlike wall clock it ignores
 /// machine contention, and `scan` is synchronous, so none of its work escapes this thread.
-private func threadCPUMilliseconds() -> Double {
+func threadCPUMilliseconds() -> Double {
     var time = timespec()
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
     return Double(time.tv_sec) * 1000 + Double(time.tv_nsec) / 1_000_000

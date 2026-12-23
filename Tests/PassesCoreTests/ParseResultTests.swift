@@ -51,12 +51,14 @@ struct ParseResultTests {
         #expect(reasons.count == 3)
     }
 
-    @Test func resourceLimitHasAllEightBuckets() {
-        #expect(ResourceLimit.allCases.count == 8)
+    @Test func resourceLimitHasEveryBucket() {
+        #expect(ResourceLimit.allCases.count == 16)
         #expect(
             Set(ResourceLimit.allCases) == [
                 .archiveSize, .entryCount, .entrySize,
                 .jsonDepth, .jsonStringSize, .imagePixelCount, .localeCount, .inflatedSize,
+                .nameLength, .valueLength, .stringsEntryCount, .stringsSize, .certificateCount, .jsonKeyCount,
+                .fieldCount, .passTextLength,
             ]
         )
     }

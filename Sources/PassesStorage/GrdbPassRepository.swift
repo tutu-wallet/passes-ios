@@ -84,6 +84,9 @@ public final class GrdbPassRepository: PassRepository, @unchecked Sendable {
         }
         let now = clock()
         do {
+            if try PassBlob.encodedTextBytes(parsed.pass) > PassTextBounds.maxEncodedBytes {
+                return .failure(error: .passRejected(kind: .textOversized))
+            }
             let id = try await dbQueue.write { db in
                 try GrdbPassStore.upsert(parsed, nowEpochMs: now, db)
             }

@@ -27,7 +27,7 @@ public struct PassDisplayIdentity: Sendable, Equatable {
 
 /// Computes the resolved visible identity. Primitive form; the single source of truth for the
 /// trust-caption rule. Rules, in order:
-///  1. Substitute `organizationName` through `localizedStrings` (misses fall through to raw).
+///  1. Substitute `organizationName` through `localizedStrings.lookupName` (misses fall through to raw).
 ///  2. Trim `userLabel`; treat empty as no-override.
 ///  3. Case-insensitively compare the trimmed override to the trimmed substituted
 ///     `organizationName`; equality suppresses the override.
@@ -40,7 +40,7 @@ public func resolvePassDisplayIdentity(
     userLabel: String?,
     localizedStrings: LocalizedStrings = .empty
 ) -> PassDisplayIdentity {
-    let displayOrganizationName = localizedStrings.lookupOrSelf(organizationName)
+    let displayOrganizationName = localizedStrings.lookupName(organizationName)
     let override = userLabel?
         .trimmingCharacters(in: .whitespacesAndNewlines)
         .nonEmptyUnless(

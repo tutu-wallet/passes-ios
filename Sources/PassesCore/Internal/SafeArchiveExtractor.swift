@@ -79,6 +79,8 @@ private func runZipPipeline(_ bytes: [UInt8], config: ParserConfig) -> ExtractRe
         )
     } catch ZipReader.ReadError.entryTooLarge {
         return .failure(reason: .resourceLimitExceeded(limit: .entrySize))
+    } catch ZipReader.ReadError.nameTooLong {
+        return .failure(reason: .resourceLimitExceeded(limit: .nameLength))
     } catch ZipReader.ReadError.totalTooLarge {
         return .failure(reason: .resourceLimitExceeded(limit: .inflatedSize))
     } catch {
@@ -94,6 +96,8 @@ private func assembleEntries(
 ) -> ExtractResult {
     var entries: [(name: String, bytes: [UInt8])] = []
     var seen = Set<String>()
+    // Directory entries count too.
+    if rawEntries.count > config.maxEntries { return .failure(reason: .resourceLimitExceeded(limit: .entryCount)) }
     for entry in rawEntries {
         // Validate the name unconditionally, even for directory entries skipped afterward, so a
         // future change that acts on them cannot bypass the path-traversal guard.
@@ -106,9 +110,6 @@ private func assembleEntries(
         }
         if seen.contains(entry.name) {
             return .failure(reason: .notAZipArchive)
-        }
-        if entries.count >= config.maxEntries {
-            return .failure(reason: .resourceLimitExceeded(limit: .entryCount))
         }
         seen.insert(entry.name)
         entries.append((name: entry.name, bytes: entry.bytes))

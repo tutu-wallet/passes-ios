@@ -98,6 +98,13 @@ public enum PassUpdateRejectedKind: Sendable, Equatable, CaseIterable {
     case labelTooLong
     case archiveEmpty
     case archiveOversized
+    /// The pass's stored text would pass `PassTextBounds.maxEncodedBytes`.
+    case textOversized
+}
+
+/// Storage ceiling on one pass's text as stored: pass JSON, locale tags and strings tables.
+public enum PassTextBounds {
+    public static let maxEncodedBytes: Int = 4 * 1024 * 1024
 }
 
 /// Storage ceiling on a retained archive, whatever `ParserConfig.maxArchiveBytes` the host parsed
