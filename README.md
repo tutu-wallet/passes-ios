@@ -22,7 +22,7 @@ UI target) so the logic stays testable without a UI host.
 
 | Target | Purpose |
 |---|---|
-| `PassesCore` | Domain types, the `PassParser` trust-claim surface, and pkpass signature verification (swift-certificates) |
+| `PassesCore` | Domain types, the `PassParser` trust-claim surface, pkpass signature verification (swift-certificates), and the `ZipStreamReader` and `PassBundleReader` archive readers (`zip-reader-1`) |
 | `PassesBarcode` | Bounded barcode decode (Vision) over still images and camera frames |
 | `PassesImageDecode` | Shared header-gated bounded decode mechanism (no public product) |
 | `PassesImage` | In-process bounded image decode-and-retain (`image-decode-1`) |

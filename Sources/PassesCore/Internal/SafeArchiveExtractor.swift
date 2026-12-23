@@ -97,7 +97,7 @@ private func assembleEntries(
     for entry in rawEntries {
         // Validate the name unconditionally, even for directory entries skipped afterward, so a
         // future change that acts on them cannot bypass the path-traversal guard.
-        if pathTraversalReason(entry.name) != nil {
+        if isUnsafeEntryName(entry.name) {
             return .failure(reason: .notAZipArchive)
         }
         if entry.name.hasSuffix("/") { continue }  // directory entry
@@ -114,24 +114,6 @@ private func assembleEntries(
         entries.append((name: entry.name, bytes: entry.bytes))
     }
     return .success(entries: entries, archive: archive)
-}
-
-private func pathTraversalReason(_ name: String) -> MalformedReason? {
-    let chars = Array(name)
-    let isWindowsAbsolute = chars.count >= 2 && chars[1] == ":"
-    // Strip a single trailing `/` so a directory entry like "en.lproj/" doesn't trip the
-    // empty-segment check on the trailing slot. Empty intermediate segments ("foo//bar") and a
-    // bare "/" still fail.
-    let canonical = String(name.reversed().drop(while: { $0 == "/" }).reversed())
-    let segmentsUnsafe = canonical.split(separator: "/", omittingEmptySubsequences: false)
-        .contains { $0 == ".." || $0 == "." || $0.isEmpty }
-    let unsafe =
-        name.isEmpty
-        || canonical.hasPrefix("/")
-        || canonical.contains("\\")
-        || isWindowsAbsolute
-        || (canonical != "" && segmentsUnsafe)
-    return unsafe ? .notAZipArchive : nil
 }
 
 private func hasAllowedName(_ name: String) -> Bool {
