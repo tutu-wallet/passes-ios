@@ -36,6 +36,18 @@ struct ParserConfigTests {
         #expect(cfg.maxInflatedBytes == ParserConfig.defaultMaxInflatedBytes)
     }
 
+    /// The figures passes-android ships, plus the JSON key ceiling.
+    @Test func textCapDefaultsAndTheirLimits() {
+        let expected: [ResourceLimit: Int64] = [
+            .nameLength: 256, .valueLength: 8192, .stringsEntryCount: 1024, .stringsSize: 1_048_576,
+            .certificateCount: 8, .jsonKeyCount: 4096, .fieldCount: 256,
+            .passTextLength: 65_536,
+        ]
+        for (limit, value) in expected {
+            #expect(limit.limitFrom(ParserConfig()) == value)
+        }
+    }
+
     /// Android `ParserConfig.DEFAULT_MAX_INFLATED_BYTES`; the two kernels share one budget.
     @Test func inflatedBudgetDefaultMatchesAndroid() {
         #expect(ParserConfig.defaultMaxInflatedBytes == 32 * 1024 * 1024)

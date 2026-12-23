@@ -16,8 +16,8 @@ Implementations of the public protocols in this package MUST uphold:
   manifest names and the certificates in a signature before the expensive
   steps: a manifest string over 1,024 bytes, or more manifest keys than the
   archive has entries, is refused before the JSON parse, and a signature that
-  embeds more than eight certificates before its chain is checked. The format-level threats are enumerated once for both
-  platforms in the passes-android
+  embeds more than eight certificates before its chain is checked. The
+  format-level threats are enumerated once for both platforms in the passes-android
   [PDF threat model](https://github.com/tutu-wallet/passes-android/blob/main/docs/PDF_THREAT_MODEL.md);
   where the iOS controls differ, the decision is recorded in `docs/adr/`.
   `manifest.json`, `pass.json` and `.strings` files are decoded strictly as
@@ -47,6 +47,42 @@ Implementations of the public protocols in this package MUST uphold:
   inconsistent archive never reads as complete. Entries delivered before a
   refusal stay delivered, so a caller that needs all or nothing stages them.
   What it accepts is one archive (`docs/adr/zip-reader-1.md`).
+- **Text limits.** Directory entries count towards the entry limit. The byte and mark limits
+  on names and keys, the run limits and the link limit are fixed; the rest are `ParserConfig`
+  defaults.
+  - Run after `pass.json` or `.strings` is parsed or read, and before the text is compared: a
+    name over 256 UTF-16 units (serial, organisation, description, field key and label, alt
+    text, locale name); a value over 8,192 (field value, barcode message, `.strings` key or
+    value); more than 1,024 keys in one `.strings` file, or 1,048,576 units of `.strings` text
+    across locales. Each refuses the pass.
+  - Run before the parse, on the bytes, and refusing the pass: more than 4,096 keys in
+    `pass.json`; an archive entry name or JSON key over 1,024 bytes; a JSON key with more than
+    30 combining marks in a row.
+  - A translated name (organisation, or a label named on a confirmation sheet) over 256 units
+    or with a line break is not used; the pass's own text is.
+  - A pass holds at most 256 fields, all its lists together; more refuses the pass.
+  - The labels and values of all fields hold at most 65,536 units together, counted for the
+    pass's own text and again for each locale's, a line break counting 40 and a Thai or Lao vowel
+    sign am counting 4; more refuses the pass.
+  - A run of more than 30 scalars that attach to the one before, or of more than 128 regional
+    indicators, refuses the pass in a serial number, organisation name or field key, and is
+    shortened in every other name, label, value, alt text and `.strings` value. A barcode
+    message is left as it is.
+  - A `.strings` entry whose key has more than 30 marks in a row is left out, and a value
+    with such a run is not looked up or scanned for links. A repeated key counts towards the
+    `.strings` limits each time it is read.
+  - A back field's value gives at most 64 links, and an address holding an ellipsis, or
+    running on to one without white space, is not a link.
+  - The front of a pass draws at most 128 units of a label and 128 of a value, with at most
+    eight fields side by side in a row.
+  - Storage refuses a pass whose text is over 4 MiB and holds the default limits on rows as
+    they load: names and values are shortened, an over-long barcode message is emptied, a row
+    keeps its first 256 fields, values past the total are shortened, and a locale or strings
+    key over a limit is left out. The stored archive is unchanged.
+- **Barcode charsets.** An ASCII barcode message is drawn whatever charset is declared. A
+  non-ASCII one declared other than UTF-8, ISO-8859-1, US-ASCII or UTF-16 is dropped at import
+  and not drawn from a stored row. The code carries the declared charset's bytes, and none is
+  drawn where the symbol cannot hold them (`docs/adr/passes-ui-2.md`).
 - **No content in logs.** Telemetry uses enum-only signatures; pass content
   and PII are never logged or sent to a network.
 - **What Apple-verified means.** The signature checks out and its certificate chains to a bundled

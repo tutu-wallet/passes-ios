@@ -7,8 +7,8 @@ internal enum StringsResult: Equatable {
     case failed(StringsFailure)
 }
 
-/// Why `parseStrings` rejected a payload. Every arm except `valueTooLong` drops that one locale;
-/// `valueTooLong` is a resource-limit trip and fails the pass as `resourceLimitExceeded(.jsonStringSize)`.
+/// Why `parseStrings` rejected a payload. A structural arm drops that one locale; `valueTooLong`,
+/// `textTooLong`, `tooManyEntries` and `tooMuchText` are resource-limit trips and fail the pass.
 internal enum StringsFailure: Error, Equatable {
     case invalidEncoding
     case unterminatedString
@@ -16,16 +16,27 @@ internal enum StringsFailure: Error, Equatable {
     case badStructure
     case badEscape
     case valueTooLong
+    case textTooLong
+    case tooManyEntries
+    case tooMuchText
 }
 
-/// Parses one `.strings` file after `decodeText`, in source order, a repeated key keeping its last value.
-/// Each value is capped at `maxJsonStringBytes`, keys are not; files outside the grammar drop their locale.
+/// Parses one `.strings` file in source order, a repeated key keeping its last value, capped as it is read.
+/// Files outside the grammar drop their locale; a key with too long a mark run is left out.
 internal func parseStrings(_ bytes: [UInt8], config: ParserConfig) -> StringsResult {
+    var read = 0
+    return parseStrings(bytes, config: config, read: &read)
+}
+
+/// `read` counts the units of every key and value, repeats included, across the files it is passed to.
+internal func parseStrings(_ bytes: [UInt8], config: ParserConfig, read: inout Int) -> StringsResult {
     guard let text = decodeText(bytes) else {
         return .failed(.invalidEncoding)
     }
+    let lexer = StringsLexer(text, config: config, read: read)
+    defer { read = lexer.unitsRead }
     do {
-        let strings = try StringsLexer(text, maxValueBytes: config.maxJsonStringBytes).parse()
+        let strings = try lexer.parse()
         return .ok(strings)
     } catch let failure as StringsFailure {
         return .failed(failure)
@@ -51,12 +62,15 @@ private func utf8Bytes(_ codeUnit: UInt16) -> Int {
 /// surrogates are detectable per unit.
 private final class StringsLexer {
     private let units: [UInt16]
-    private let maxValueBytes: Int
+    private let config: ParserConfig
     private var pos = 0
+    private var entriesRead = 0
+    private(set) var unitsRead: Int
 
-    init(_ text: String, maxValueBytes: Int) {
+    init(_ text: String, config: ParserConfig, read: Int) {
         self.units = Array(text.utf16)
-        self.maxValueBytes = maxValueBytes
+        self.config = config
+        unitsRead = read
     }
 
     func parse() throws -> LocalizedStrings {
@@ -66,9 +80,14 @@ private final class StringsLexer {
             if pos >= units.count { break }
             let key = try readQuotedString(maxBytes: Int.max)
             try consumeAfterWhitespace(EQUALS)
-            let value = try readQuotedString(maxBytes: maxValueBytes)
+            let value = try readQuotedString(maxBytes: config.maxJsonStringBytes)
             try consumeAfterWhitespace(SEMICOLON)
-            map[key] = value
+            entriesRead += 1
+            if entriesRead > config.maxStringsEntries { throw StringsFailure.tooManyEntries }
+            unitsRead += key.utf16.count + value.utf16.count
+            if unitsRead > config.maxStringsChars { throw StringsFailure.tooMuchText }
+            guard TextBounds.hasBoundedMarkRuns(key) else { continue }
+            map[key] = TextBounds.shorteningRuns(value)
         }
         return LocalizedStrings(entries: map)
     }
@@ -116,6 +135,7 @@ private final class StringsLexer {
         var out: [UInt16] = []
         var byteCount = 0
         while pos < units.count {
+            if out.count > config.maxValueChars { throw StringsFailure.textTooLong }
             let c = units[pos]
             if c == QUOTE {
                 pos += 1

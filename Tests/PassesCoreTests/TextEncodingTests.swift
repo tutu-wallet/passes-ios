@@ -357,7 +357,8 @@ struct TopLevelKeyOrderTests {
         let json =
             #"{"formatVersion":1,"serialNumber":"s","description":"d","organizationName":"o","#
             + Self.object("1", tail: #","zzStyle":{}}"#)
-        let result = decodePassJson([(name: passJsonFileName, bytes: Array(json.utf8))], config: ParserConfig())
+        let config = ParserConfig(maxJsonKeys: Self.keyCount * 2)
+        let result = decodePassJson([(name: passJsonFileName, bytes: Array(json.utf8))], config: config)
         #expect(result == .failed(.unknownPassStyle(raw: "zzStyle")))
     }
 }

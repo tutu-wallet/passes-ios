@@ -26,8 +26,16 @@ enum PassBlob {
         try JSONEncoder().encode(strings.entries)
     }
 
-    static func decodeStrings(_ data: Data) throws -> LocalizedStrings {
-        LocalizedStrings(entries: try JSONDecoder().decode([String: String].self, from: data))
+    /// Nil for a table with more entries than the cap; see `StoredTextBounds.strings`.
+    static func decodeStrings(_ data: Data) throws -> LocalizedStrings? {
+        try StoredTextBounds.strings(fromJSON: data).map(LocalizedStrings.init(entries:))
+    }
+
+    /// What a pass's text takes on disk: pass JSON, locale tags and strings tables.
+    static func encodedTextBytes(_ pass: Pass) throws -> Int {
+        try pass.locales.reduce(try encode(pass).count) {
+            try $0 + $1.key.tag.utf8.count + encodeStrings($1.value).count
+        }
     }
 
     // MARK: - DTO
@@ -68,11 +76,17 @@ enum PassBlob {
         }
 
         func toPass() -> Pass {
-            Pass(
+            var room = ParserConfig.defaultMaxFields
+            func kept(_ fields: [FieldDTO]) -> [PassField] {
+                let taken = fields.prefix(room).map(\.toField)
+                room -= taken.count
+                return taken
+            }
+            return Pass(
                 type: PassType(dbValue: type) ?? .generic,
-                serialNumber: serialNumber,
-                description: description,
-                organizationName: organizationName,
+                serialNumber: StoredTextBounds.name(serialNumber),
+                description: StoredTextBounds.name(description),
+                organizationName: StoredTextBounds.name(organizationName),
                 expirationDate: expirationEpochMs.map(PassInstant.init(epochMillis:)),
                 voided: voided,
                 colors: PassColors(
@@ -81,12 +95,12 @@ enum PassBlob {
                     label: label.map(ColorValue.init(rgb:))
                 ),
                 frontFields: PassFields(
-                    header: header.map(\.toField),
-                    primary: primary.map(\.toField),
-                    secondary: secondary.map(\.toField),
-                    auxiliary: auxiliary.map(\.toField)
+                    header: kept(header),
+                    primary: kept(primary),
+                    secondary: kept(secondary),
+                    auxiliary: kept(auxiliary)
                 ),
-                backFields: backFields.map(\.toField),
+                backFields: kept(backFields),
                 barcode: barcode?.toBarcode
             )
         }
@@ -107,9 +121,9 @@ enum PassBlob {
 
         var toField: PassField {
             PassField(
-                key: key,
-                label: label,
-                value: value,
+                key: StoredTextBounds.name(key),
+                label: label.map(StoredTextBounds.label),
+                value: StoredTextBounds.value(value),
                 textAlignment: TextAlignment(dbValue: textAlignment) ?? .natural
             )
         }
@@ -131,9 +145,9 @@ enum PassBlob {
         var toBarcode: Barcode {
             Barcode(
                 format: BarcodeFormat(dbValue: format) ?? .qr,
-                message: message,
-                messageEncoding: messageEncoding,
-                altText: altText
+                message: StoredTextBounds.message(message),
+                messageEncoding: StoredTextBounds.name(messageEncoding),
+                altText: altText.map(StoredTextBounds.label)
             )
         }
     }

@@ -14,12 +14,12 @@ public protocol PassRepository: Sendable {
     /// collect path; the value side is exposed separately via `passes`.
     var passesStream: AsyncStream<[PassSummary]> { get }
 
-    /// Stores a pass and its original archive, replacing the row with the same type, serial number
-    /// and organisation name in one transaction. Refuses an archive outside `PassArchiveBounds`.
+    /// Stores a pass and its archive, replacing the row with the same type, serial number and organisation
+    /// name. Refuses an archive outside `PassArchiveBounds` or text over `PassTextBounds`.
     func upsert(_ parsed: ParsedPass) async -> StorageResult<PassRecordId>
 
-    /// Loads a stored pass with its images and locales, for a detail view; lists use `summaryOf`.
-    /// The archive is not read here; see `loadArchiveBytes`.
+    /// A stored pass with images and locales, its text held to the default parser caps; lists use
+    /// `summaryOf`. The archive is not read here; see `loadArchiveBytes`.
     func load(id: PassRecordId) async -> StorageResult<StoredPass>
 
     /// The original `.pkpass` byte for byte, `nil` for a pass stored before archives were kept. It can carry

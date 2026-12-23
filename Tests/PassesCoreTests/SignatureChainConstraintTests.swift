@@ -380,8 +380,7 @@ struct SignatureChainConstraintTests {
 
     @Test(arguments: Encoding.allCases)
     func nineEmbeddedCertificatesAreRefused(encoding: Encoding) throws {
-        #expect(
-            try verifyDeepChain(intermediates: 8, encoding: encoding) == .failed(.signatureCryptoFailure))
+        #expect(try verifyDeepChain(intermediates: 8, encoding: encoding) == .tooManyCertificates)
     }
 
     /// Layers of two same-key issuers each: refused for their number alone.
@@ -407,7 +406,7 @@ struct SignatureChainConstraintTests {
         let result = SignatureTestSupport.verify(
             signatureBytes: signature, manifestBytes: manifest, config: ParserConfig(),
             trustAnchors: [root.certificate], knownIntermediates: [])
-        #expect(result == .failed(.signatureCryptoFailure))
+        #expect(result == .tooManyCertificates)
     }
 
     /// Two embedded certificates sharing subject and key but not alternative names are refused;

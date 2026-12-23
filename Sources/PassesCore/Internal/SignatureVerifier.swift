@@ -10,6 +10,8 @@ import SwiftASN1
 internal enum SignatureVerifyResult: Equatable {
     case ok(SignatureStatus)
     case failed(TamperReason)
+    /// The signature embeds more than `ParserConfig.maxCertificates` certificates.
+    case tooManyCertificates
 }
 
 /// Verifies a detached PKCS#7 signature against `manifest.json` and classifies its chain by `ChainPolicy`.
@@ -75,9 +77,9 @@ private func classify(
     config: ParserConfig,
     trust: TrustContext
 ) async -> SignatureVerifyResult {
-    guard embeddedCertificatesWithinLimits(signatureBytes) else {
-        return .failed(.signatureCryptoFailure)
-    }
+    let certificates = embeddedCertificates(signatureBytes)
+    if certificates.count > config.maxCertificates { return .tooManyCertificates }
+    if repeatsKeyUnderOtherNames(certificates) { return .failed(.signatureCryptoFailure) }
     let result = await verifyCMS(
         dataBytes: manifestBytes,
         signatureBytes: signatureBytes,
@@ -189,28 +191,25 @@ private func isSelfIssued(_ cert: Certificate) -> Bool {
     cert.issuer == cert.subject
 }
 
-/// Most certificates a signature may embed, Android's cap; it bounds the library's path search.
-private let maxEmbeddedCertificates = 8
-
-/// False if the signature embeds too many certificates, or two with the same subject and key but
-/// different alternative names (which the library's loop check would treat as distinct paths).
-private func embeddedCertificatesWithinLimits(_ signatureBytes: [UInt8]) -> Bool {
-    guard let signedData = signedDataAsVerified(signatureBytes) else { return true }
+/// The nodes of the signature's certificate set, none of them built into a certificate yet.
+private func embeddedCertificates(_ signatureBytes: [UInt8]) -> [ASN1Node] {
+    guard let signedData = signedDataAsVerified(signatureBytes) else { return [] }
     let tag = ASN1Identifier(tagWithNumber: 0, tagClass: .contextSpecific)
-    guard let field = signedData.first(where: { $0.identifier == tag }),
-        let nodes = constructedChildren(of: field)
-    else {
-        return true
-    }
-    if nodes.count > maxEmbeddedCertificates { return false }
+    guard let field = signedData.first(where: { $0.identifier == tag }) else { return [] }
+    return constructedChildren(of: field) ?? []
+}
+
+/// True if two certificates share a subject and key but differ in alternative names, which the
+/// library's loop check would treat as distinct paths.
+private func repeatsKeyUnderOtherNames(_ nodes: [ASN1Node]) -> Bool {
     let certificates = nodes.compactMap { try? Certificate(derEncoded: $0) }
     for (index, first) in certificates.enumerated() {
         for second in certificates[(index + 1)...] {
             let sameKey = first.subject == second.subject && first.publicKey == second.publicKey
-            if sameKey && sanBytes(first) != sanBytes(second) { return false }
+            if sameKey && sanBytes(first) != sanBytes(second) { return true }
         }
     }
-    return true
+    return false
 }
 
 /// The SignedData fields as `CMS.isValidSignature` reads them: parsed as BER, then re-encoded to

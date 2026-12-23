@@ -1,27 +1,7 @@
 import Foundation
 
-/// Defensive limits and trust toggles applied during parsing. Defaults are tuned for the v1
-/// consumer (Walt Android), erring on the side of generosity for legitimate passes from large
-/// carriers (which can carry sizeable backgrounds and many locales) while still cutting off
-/// obvious zip-bomb / JSON-bomb / decompression-bomb shapes far below process-OOM territory.
-///
-/// Limits are enforced *before* full materialization, e.g. `maxArchiveBytes` is checked
-/// against the input stream length before unzipping; `maxEntries` is checked while iterating
-/// the central directory; `maxJsonDepth` is enforced inside the JSON reader.
-///
-/// `maxInflatedBytes` bounds the sum of every entry's decompressed bytes in one archive,
-/// directory payloads included, so many entries that each fit `maxEntryBytes` cannot add up
-/// to a memory-exhausting total. A consumer that raises `maxArchiveBytes` past it must raise
-/// it too.
-///
-/// `maxJsonStringBytes` is intentionally cross-format: it bounds individual string
-/// values in `pass.json` *and* individual values in `<locale>.lproj/pass.strings`. The
-/// two formats share an attack surface (a single oversized string deferring allocation
-/// to a downstream consumer), so a single ceiling is the right knob; introducing a
-/// separate `maxStringsValueBytes` would be a knob without a turner. Tighten this value
-/// and both parsers tighten with it.
-///
-/// Use `strict` for tests and audit tooling that should reject anything not Apple-signed.
+/// Parse limits, applied before the work they bound, and trust toggles. `strict` rejects anything not
+/// Apple-signed. Raise `maxInflatedBytes` along with `maxArchiveBytes`.
 public struct ParserConfig: Sendable, Equatable {
     public let maxArchiveBytes: Int64
     public let maxEntries: Int
@@ -33,6 +13,21 @@ public struct ParserConfig: Sendable, Equatable {
     public let acceptUnsignedArchives: Bool
     public let acceptSelfSignedCertificates: Bool
     public let maxInflatedBytes: Int64
+    /// Text caps count UTF-16 units, as passes-android counts chars. Stored rows load under the defaults
+    /// of all the limits, even where a host raised them.
+    public let maxNameChars: Int
+    public let maxValueChars: Int
+    /// Entries in one `.strings` file, a repeated key counting each time.
+    public let maxStringsEntries: Int
+    /// `.strings` keys and values, summed over every locale.
+    public let maxStringsChars: Int
+    public let maxCertificates: Int
+    /// Object keys in `pass.json`, at any depth.
+    public let maxJsonKeys: Int
+    /// Fields in all the lists of a pass together.
+    public let maxFields: Int
+    /// Labels and values of all fields, for the pass's own text and each locale; a line break counts 40.
+    public let maxPassTextChars: Int
 
     public init(
         maxArchiveBytes: Int64 = Self.defaultMaxArchiveBytes,
@@ -44,7 +39,15 @@ public struct ParserConfig: Sendable, Equatable {
         maxLocaleCount: Int = Self.defaultMaxLocaleCount,
         acceptUnsignedArchives: Bool = true,
         acceptSelfSignedCertificates: Bool = true,
-        maxInflatedBytes: Int64 = Self.defaultMaxInflatedBytes
+        maxInflatedBytes: Int64 = Self.defaultMaxInflatedBytes,
+        maxNameChars: Int = Self.defaultMaxNameChars,
+        maxValueChars: Int = Self.defaultMaxValueChars,
+        maxStringsEntries: Int = Self.defaultMaxStringsEntries,
+        maxStringsChars: Int = Self.defaultMaxStringsChars,
+        maxCertificates: Int = Self.defaultMaxCertificates,
+        maxJsonKeys: Int = Self.defaultMaxJsonKeys,
+        maxFields: Int = Self.defaultMaxFields,
+        maxPassTextChars: Int = Self.defaultMaxPassTextChars
     ) {
         self.maxArchiveBytes = maxArchiveBytes
         self.maxEntries = maxEntries
@@ -56,6 +59,14 @@ public struct ParserConfig: Sendable, Equatable {
         self.acceptUnsignedArchives = acceptUnsignedArchives
         self.acceptSelfSignedCertificates = acceptSelfSignedCertificates
         self.maxInflatedBytes = maxInflatedBytes
+        self.maxNameChars = maxNameChars
+        self.maxValueChars = maxValueChars
+        self.maxStringsEntries = maxStringsEntries
+        self.maxStringsChars = maxStringsChars
+        self.maxCertificates = maxCertificates
+        self.maxJsonKeys = maxJsonKeys
+        self.maxFields = maxFields
+        self.maxPassTextChars = maxPassTextChars
     }
 
     public static let defaultMaxArchiveBytes: Int64 = 10 * 1024 * 1024
@@ -67,6 +78,14 @@ public struct ParserConfig: Sendable, Equatable {
     public static let defaultMaxJsonStringBytes: Int = 1 * 1024 * 1024
     public static let defaultMaxImagePixelCount: Int = 4096 * 4096
     public static let defaultMaxLocaleCount: Int = 64
+    public static let defaultMaxNameChars: Int = 256
+    public static let defaultMaxValueChars: Int = 8 * 1024
+    public static let defaultMaxStringsEntries: Int = 1024
+    public static let defaultMaxStringsChars: Int = 1024 * 1024
+    public static let defaultMaxCertificates: Int = 8
+    public static let defaultMaxJsonKeys: Int = 4096
+    public static let defaultMaxFields: Int = 256
+    public static let defaultMaxPassTextChars: Int = 64 * 1024
 
     /// A configuration that rejects unsigned and self-signed archives. Provided for tests
     /// and for an opt-in stricter ingestion mode; not the default per
@@ -87,6 +106,8 @@ extension ResourceLimit {
     /// The exhaustive `switch` is the drift detector: adding a `ResourceLimit` arm without
     /// giving it a `ParserConfig` field is a compile error here, so an enum value can never
     /// silently lack a backing limit.
+    // One arm per case.
+    // swiftlint:disable:next cyclomatic_complexity
     public func limitFrom(_ config: ParserConfig) -> Int64 {
         switch self {
         case .archiveSize: return config.maxArchiveBytes
@@ -97,6 +118,14 @@ extension ResourceLimit {
         case .imagePixelCount: return Int64(config.maxImagePixelCount)
         case .localeCount: return Int64(config.maxLocaleCount)
         case .inflatedSize: return config.maxInflatedBytes
+        case .nameLength: return Int64(config.maxNameChars)
+        case .valueLength: return Int64(config.maxValueChars)
+        case .stringsEntryCount: return Int64(config.maxStringsEntries)
+        case .stringsSize: return Int64(config.maxStringsChars)
+        case .certificateCount: return Int64(config.maxCertificates)
+        case .jsonKeyCount: return Int64(config.maxJsonKeys)
+        case .fieldCount: return Int64(config.maxFields)
+        case .passTextLength: return Int64(config.maxPassTextChars)
         }
     }
 }

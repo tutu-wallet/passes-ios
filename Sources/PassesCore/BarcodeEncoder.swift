@@ -22,7 +22,7 @@ import Foundation
 /// (moved down from `PassesUI.BarcodeRenderer`, which now routes through this entry).
 /// QR error correction is pinned at level M — `ScannableFormatConstraints`' byte-mode
 /// ceiling was derived against that pin; changing one means re-deriving the other, and
-/// the pkpass `Barcode` path (`BarcodeRenderer.cgImage(message:format:)`) carries its
+/// the pkpass `Barcode` path (`BarcodeRenderer.cgImage(barcode:)`) carries its
 /// own generator calls and its own level-M pin that must move in lockstep.
 ///
 /// **QR charset posture (ios-pjs.20, human-approved 2026-08-17).** `CIQRCodeGenerator`

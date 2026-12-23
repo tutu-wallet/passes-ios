@@ -36,13 +36,11 @@ public struct PassBack: View {
 
     public var body: some View {
         let strings = pass.resolveLocalizedStrings(preferred: locale)
-        let displayOrg = strings.lookupOrSelf(pass.organizationName)
         VStack(alignment: .leading, spacing: 16) {
             ForEach(Array(pass.backFields.enumerated()), id: \.offset) { _, field in
                 BackFieldRow(
-                    field: field,
-                    organizationName: displayOrg,
-                    strings: strings,
+                    field: field.resolved(in: strings),
+                    source: SourceField(of: field, organizationName: pass.organizationName, in: strings),
                     onUrlIntent: onUrlIntent,
                     onPhoneIntent: onPhoneIntent,
                     onEmailIntent: onEmailIntent
@@ -59,20 +57,14 @@ public struct PassBack: View {
 
 private struct BackFieldRow: View {
     let field: PassField
-    let organizationName: String
-    let strings: LocalizedStrings
+    let source: SourceField
     let onUrlIntent: (B3UrlIntent) -> Void
     let onPhoneIntent: (PhoneIntent) -> Void
     let onEmailIntent: (EmailIntent) -> Void
 
     var body: some View {
-        let displayLabel = strings.lookupOrSelf(field.label)
-        let displayValue = strings.lookupOrSelf(field.value)
-        let source = SourceField(
-            fieldKey: field.key,
-            fieldLabel: displayLabel,
-            organizationName: organizationName
-        )
+        let displayLabel = field.label
+        let displayValue = field.value
         // Not memoized as Android's `remember` does: the scan is linear and its regexes cached.
         let spans = FieldLinkScanner.scan(displayValue, source: source)
         VStack(alignment: .leading, spacing: 4) {
@@ -94,6 +86,15 @@ private struct BackFieldRow: View {
                 )
             }
         }
+    }
+}
+
+extension SourceField {
+    /// What a security sheet says of `field`, its label and the organisation both read as names.
+    init(of field: PassField, organizationName: String, in strings: LocalizedStrings) {
+        self.init(
+            fieldKey: field.key, fieldLabel: strings.lookupName(field.label),
+            organizationName: strings.lookupName(organizationName))
     }
 }
 
