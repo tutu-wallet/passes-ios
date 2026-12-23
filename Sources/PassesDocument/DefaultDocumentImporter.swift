@@ -22,18 +22,19 @@ public func makeDocumentImporter(
 func makeDocumentImporter(
     config: DocumentImportConfig, barcodeDecoder: any BarcodeImageDecoder
 ) -> any DocumentImporter {
-    let pdfImporter = makePDFImporter(config: config.pdfConfig)
+    // The concrete type: the importer's question is not part of the public `PDFImporter`.
+    let pdfImporter = DefaultPDFImporter(config: config.pdfConfig)
     // NO config argument, as above.
     let imageDecoder = makeBoundedImageDecoder()
     let deps = DefaultDocumentImporter.Deps(
-        pdfImport: { bytes, label, persist in
+        pdfImport: { bytes, label, confirm, persist in
             try await pdfImporter.import(
-                source: .data(bytes), displayLabel: label,
+                source: .data(bytes), displayLabel: label, confirm: confirm,
                 persist: { label, pdfBytes, pageCount, thumbnailBytes, pageRasters in
                     try await persist(label, pdfBytes, pageCount, thumbnailBytes, pageRasters)
                 })
         },
-        imageDecode: { bytes, maxPx in
+        imageDecode: { bytes, maxPx, withPreview in
             // The raster is Walt-produced (already decoded and bounded), so the
             // in-process PNG encode never runs a codec over hostile bytes.
             let result = await imageDecoder.decode(
@@ -46,13 +47,12 @@ func makeDocumentImporter(
                     return .rejected(.decodeFailed)
                 }
                 return .decoded(
-                    thumbnailBytes: thumbnail, widthPx: raster.widthPx, heightPx: raster.heightPx)
+                    thumbnailBytes: thumbnail, widthPx: raster.widthPx, heightPx: raster.heightPx,
+                    preview: withPreview ? scaledToPreview(raster.image, turnToFit: true) : nil)
             }
         },
         barcodeExtract: { bytes in
-            // The composite second decode: the SAME once-read bytes, handed to
-            // the bounded barcode read lane (§7: two bounded decodes per
-            // composite import, Android's own two-sandbox parity).
+            // The second decode, over the same once-read bytes, on the bounded barcode read lane.
             await barcodeDecoder.decode(source: .data(bytes))
         }
     )
@@ -66,27 +66,43 @@ typealias PdfPersistAdapter =
         _ pageRasters: [StoredPageRaster]
     ) async throws -> Void
 
-/// The image seam's collapsed value — the orchestrator never sees a raster
-/// handle, only the encoded Walt-produced thumbnail and the dimensions.
+/// The pdf backend's question, answered with the label to store.
+typealias PdfConfirmAdapter = @Sendable (_ pageCount: Int, _ preview: CGImage) async throws -> String
+
+/// The image seam's collapsed value: the encoded Walt-produced thumbnail, the
+/// dimensions and, where the host is to be asked, the preview.
 enum ImageDecodeOutcome: Sendable {
-    case decoded(thumbnailBytes: Data, widthPx: Int, heightPx: Int)
+    case decoded(thumbnailBytes: Data, widthPx: Int, heightPx: Int, preview: CGImage?)
     case rejected(ImageDecodeRejectedKind)
 }
 
-/// Internal so the importer never threads a raw `BarcodeDecodeResult` past the
-/// seam; only the distilled `(payload, format)` and the payload-free
-/// `BarcodeExtractionOutcome` cross it.
+/// Only the distilled `(payload, format)` or a payload-free reason crosses the decode seam.
 enum BarcodeExtraction {
     case confirmed(payload: String, format: ScannableFormat)
     case degraded(BarcodeExtractionOutcome)
+}
+
+extension BarcodeExtraction: CustomStringConvertible, CustomDebugStringConvertible {
+    var description: String {
+        switch self {
+        case .confirmed(let payload, let format):
+            return "BarcodeExtraction.confirmed(payload: <redacted \(payload.count) chars>, format: \(format))"
+        case .degraded(let outcome):
+            return "BarcodeExtraction.degraded(\(outcome))"
+        }
+    }
+
+    var debugDescription: String { description }
 }
 
 struct DefaultDocumentImporter: DocumentImporter {
     /// The backend and clock seams in one record, like `DefaultPDFImporter.Deps`.
     /// The backends have no defaults: they are built from the config.
     struct Deps: Sendable {
-        let pdfImport: @Sendable (Data, String, @escaping PdfPersistAdapter) async throws -> PDFImportResult
-        let imageDecode: @Sendable (Data, Int) async -> ImageDecodeOutcome
+        let pdfImport:
+            @Sendable (Data, String, PdfConfirmAdapter?, @escaping PdfPersistAdapter) async throws
+                -> PDFImportResult
+        let imageDecode: @Sendable (Data, Int, Bool) async -> ImageDecodeOutcome
         let barcodeExtract: @Sendable (Data) async -> BarcodeDecodeResult
         /// Monotonic millis, for telemetry durations only.
         let now: @Sendable () -> Int64
@@ -96,9 +112,9 @@ struct DefaultDocumentImporter: DocumentImporter {
 
         init(
             pdfImport:
-                @escaping @Sendable (Data, String, @escaping PdfPersistAdapter) async throws
-                -> PDFImportResult,
-            imageDecode: @escaping @Sendable (Data, Int) async -> ImageDecodeOutcome,
+                @escaping @Sendable (Data, String, PdfConfirmAdapter?, @escaping PdfPersistAdapter)
+                async throws -> PDFImportResult,
+            imageDecode: @escaping @Sendable (Data, Int, Bool) async -> ImageDecodeOutcome,
             barcodeExtract: @escaping @Sendable (Data) async -> BarcodeDecodeResult,
             now: @escaping @Sendable () -> Int64 = { Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000) },
             wallClock: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
@@ -119,39 +135,63 @@ struct DefaultDocumentImporter: DocumentImporter {
     func `import`(
         source: DocumentImportSource,
         displayLabel: String,
-        confirmBarcode: (@Sendable (String, ScannableFormat) async throws -> Bool)?,
+        lookForCode: Bool,
+        confirm: @escaping @Sendable (DocumentImportQuestion) async throws -> DocumentImportAnswer,
         persist: @escaping @Sendable (DocumentPersist) async throws -> Void
     ) async throws -> DocumentImportResult {
-        // One bounded read closes the offset-corruption hazard a peek-then-reopen
-        // would open: whatever a backend receives is materialized from this exact
-        // buffer, not a second read of the source.
+        try await route(
+            source: source, displayLabel: displayLabel,
+            decider: .host(lookForCode: lookForCode, confirm: confirm), persist: persist)
+    }
+
+    func restore(
+        source: DocumentImportSource,
+        displayLabel: String,
+        expectedCode: ExpectedCode?,
+        persist: @escaping @Sendable (DocumentPersist) async throws -> Void
+    ) async throws -> DocumentImportResult {
+        try await route(
+            source: source, displayLabel: displayLabel, decider: .walletFile(expectedCode),
+            persist: persist)
+    }
+
+    /// Who says what is kept: the host, asked once, or the wallet file being restored.
+    private enum Decider {
+        case host(
+            lookForCode: Bool,
+            confirm: @Sendable (DocumentImportQuestion) async throws -> DocumentImportAnswer)
+        case walletFile(ExpectedCode?)
+    }
+
+    private func route(
+        source: DocumentImportSource, displayLabel: String, decider: Decider,
+        persist: @escaping @Sendable (DocumentPersist) async throws -> Void
+    ) async throws -> DocumentImportResult {
+        // One bounded read: a backend receives this exact buffer, never a second read of the source.
         let startedAt = deps.now()
         let bytes: Data
         switch await readBounded(source) {
         case .unavailable:
-            return .unrecognized
+            return .sourceUnreadable
         case .oversized(let prefix):
             return rejectOversized(prefix: prefix, durationMillis: deps.now() - startedAt)
         case .bytes(let read):
             bytes = read
         }
         if isPDFHeader(bytes) {
-            return try await importPdf(bytes: bytes, displayLabel: displayLabel, persist: persist)
+            return try await importPdf(
+                bytes: bytes, displayLabel: displayLabel, decider: decider, persist: persist)
         }
         if let format = sniffImageFormat(bytes) {
             return try await importImage(
-                bytes: bytes, format: format, displayLabel: displayLabel,
-                confirmBarcode: confirmBarcode, persist: persist)
+                bytes: bytes, format: format, displayLabel: displayLabel, decider: decider,
+                persist: persist)
         }
         return .unrecognized
     }
 
-    /// An over-cap source is named HERE, from the truncated prefix's sniff, and
-    /// never reaches a backend, a codec, or `persist`. Delegating oversize to
-    /// the backends (Android's shape) silently persists TRUNCATED bytes as the
-    /// original whenever a backend cap is raised above `maxBytes` — the buffer
-    /// clears the widened gate at `maxBytes + 1` and imports corrupt. Each arm
-    /// emits the same guard events its backend would have for its own oversize.
+    /// Over-cap sources are refused here by their prefix's sniff: a backend with a higher cap would
+    /// store truncated bytes as the original. Each arm emits its backend's own oversize events.
     private func rejectOversized(prefix: Data, durationMillis: Int64) -> DocumentImportResult {
         if isPDFHeader(prefix) {
             let pdfGuard = config.pdfConfig.telemetryGuard
@@ -169,13 +209,13 @@ struct DefaultDocumentImporter: DocumentImporter {
             // An over-cap webp reports the same arm its under-cap path does.
             return .imageRejected(format == .webp ? .notAnImage : .oversizedAtImport)
         }
-        return .unrecognized
+        return .oversizedUnrecognized
     }
 
     // MARK: - PDF branch
 
     private func importPdf(
-        bytes: Data, displayLabel: String,
+        bytes: Data, displayLabel: String, decider: Decider,
         persist: @escaping @Sendable (DocumentPersist) async throws -> Void
     ) async throws -> DocumentImportResult {
         let adapter: PdfPersistAdapter = { label, pdfBytes, pageCount, thumbnailBytes, pageRasters in
@@ -184,7 +224,18 @@ struct DefaultDocumentImporter: DocumentImporter {
                     label: label, bytes: pdfBytes, thumbnailBytes: thumbnailBytes,
                     pageCount: pageCount, pageRasters: pageRasters))
         }
-        let result = try await deps.pdfImport(bytes, displayLabel, adapter)
+        var question: PdfConfirmAdapter?
+        if case .host(_, let confirm) = decider {
+            let byteCount = Int64(bytes.count)
+            question = { pageCount, preview in
+                try await confirm(
+                    DocumentImportQuestion(
+                        label: displayLabel, byteCount: byteCount, preview: preview,
+                        content: .pdf(pageCount: pageCount))
+                ).label
+            }
+        }
+        let result = try await deps.pdfImport(bytes, displayLabel, question, adapter)
         switch result {
         case .imported(let doc):
             return .importedPdf(doc)
@@ -198,133 +249,161 @@ struct DefaultDocumentImporter: DocumentImporter {
     // MARK: - Image branch
 
     private func importImage(
-        bytes: Data, format: ImageFormat, displayLabel: String,
-        confirmBarcode: (@Sendable (String, ScannableFormat) async throws -> Bool)?,
+        bytes: Data, format: ImageFormat, displayLabel: String, decider: Decider,
         persist: @escaping @Sendable (DocumentPersist) async throws -> Void
     ) async throws -> DocumentImportResult {
         let startedAt = deps.now()
         let guardHook = config.imageTelemetryGuard
         guardHook.onImportStarted()
 
-        // §7 term: webp is enforced-unreachable AT THE SNIFF — rejected here so
-        // the bytes never touch a codec (the retained lane admits JPEG/PNG only;
-        // the value stays in the vocabulary for schema parity).
+        // §7: webp is refused at the sniff, so its bytes never reach a codec.
         if format == .webp {
             guardHook.onImportFailed(
                 event: ImageImportFailedEvent(outcome: .decode, durationMillis: deps.now() - startedAt))
             return .imageRejected(.notAnImage)
         }
 
-        let decoded: (thumbnailBytes: Data, widthPx: Int, heightPx: Int)
-        switch await deps.imageDecode(bytes, config.maxImageDecodePx) {
+        let asksHost: Bool
+        if case .host = decider { asksHost = true } else { asksHost = false }
+        let decoded: DecodedImage
+        switch await deps.imageDecode(bytes, config.maxImageDecodePx, asksHost) {
         case .rejected(let kind):
             guardHook.onImportFailed(
                 event: ImageImportFailedEvent(outcome: .decode, durationMillis: deps.now() - startedAt))
             return .imageRejected(kind)
-        case .decoded(let thumbnailBytes, let widthPx, let heightPx):
-            decoded = (thumbnailBytes, widthPx, heightPx)
+        // A host is never skipped past its question.
+        case .decoded(_, _, _, nil) where asksHost:
+            guardHook.onImportFailed(
+                event: ImageImportFailedEvent(outcome: .decode, durationMillis: deps.now() - startedAt))
+            return .imageRejected(.decodeFailed)
+        case .decoded(let thumbnailBytes, let widthPx, let heightPx, let preview):
+            decoded = DecodedImage(
+                thumbnailBytes: thumbnailBytes, widthPx: widthPx, heightPx: heightPx,
+                preview: preview)
         }
 
-        // Resolved BEFORE persist so nothing is stored until the consumer's
-        // confirm step has run.
-        let extraction = try await extractConfirmedBarcode(
-            bytes: bytes, confirmBarcode: confirmBarcode)
+        // The code is read before anyone is asked, so the question can carry it.
+        let offer: CodeOffer
+        var extraction: BarcodeExtraction
+        switch decider {
+        case .host(let lookForCode, _):
+            offer = lookForCode ? offerOf(await deps.barcodeExtract(bytes)) : .none(.notAttempted)
+            extraction = kept(offer, keepCode: false)
+        case .walletFile(let expected):
+            offer = .none(.notAttempted)
+            extraction = await matchWalletFile(expected, bytes: bytes)
+        }
 
-        let persistValue = buildPersist(
-            extraction: extraction, displayLabel: displayLabel, bytes: bytes,
-            decoded: decoded, format: format)
+        let byteCount = Int64(bytes.count)
+        // The user's own time over the question is no part of an import's duration.
+        var waited: Int64 = 0
+        var label = displayLabel
         do {
             // The bounded waits above return values rather than throwing, so a
-            // cancellation raised during them is surfaced here — nothing is
-            // stored for an import the user has already abandoned.
+            // cancellation raised during them is surfaced here.
             try Task.checkCancellation()
-            try await persist(persistValue)
+            if case .host(_, let confirm) = decider, let preview = decoded.preview {
+                let question = DocumentImportQuestion(
+                    label: displayLabel, byteCount: byteCount, preview: preview,
+                    content: .image(
+                        format: format, widthPx: decoded.widthPx, heightPx: decoded.heightPx,
+                        code: offer))
+                let askedAt = deps.now()
+                defer { waited = deps.now() - askedAt }
+                let answer = try await confirm(question)
+                label = answer.label
+                extraction = kept(offer, keepCode: answer.keepCode)
+                try Task.checkCancellation()
+            }
+            try await persist(
+                buildPersist(
+                    extraction: extraction, label: label, bytes: bytes, decoded: decoded,
+                    format: format))
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             guardHook.onImportFailed(
-                event: ImageImportFailedEvent(outcome: .storageHandoff, durationMillis: deps.now() - startedAt))
+                event: ImageImportFailedEvent(
+                    outcome: .storageHandoff, durationMillis: deps.now() - startedAt - waited))
             return .storageHandoffFailed
         }
 
-        let byteCount = Int64(bytes.count)
         guardHook.onImportSucceeded(
             event: ImageImportSucceededEvent(
                 byteCount: byteCount, format: format, widthPx: decoded.widthPx,
-                heightPx: decoded.heightPx, durationMillis: deps.now() - startedAt))
+                heightPx: decoded.heightPx, durationMillis: deps.now() - startedAt - waited))
         return buildImportedResult(
-            extraction: extraction, displayLabel: displayLabel, byteCount: byteCount,
-            decoded: decoded)
+            extraction: extraction, label: label, byteCount: byteCount, decoded: decoded)
     }
 
-    /// The hook contract in one place: nil hook means extraction never runs
-    /// (`notAttempted` — the absence of a code is unknown, not observed); the
-    /// hook is only called when a code was actually decoded; cancellation
-    /// propagates; any other throw is a decline.
-    private func extractConfirmedBarcode(
-        bytes: Data,
-        confirmBarcode: (@Sendable (String, ScannableFormat) async throws -> Bool)?
-    ) async throws -> BarcodeExtraction {
-        guard let confirmBarcode else { return .degraded(.notAttempted) }
-        let payload: String
-        let format: ScannableFormat
+    private struct DecodedImage {
+        let thumbnailBytes: Data
+        let widthPx: Int
+        let heightPx: Int
+        let preview: CGImage?
+    }
+
+    /// A host can keep or leave the code offered, and cannot keep one that was not.
+    private func kept(_ offer: CodeOffer, keepCode: Bool) -> BarcodeExtraction {
+        switch offer {
+        case .none(let reason):
+            return .degraded(reason)
+        case .found(let payload, let format):
+            return keepCode ? .confirmed(payload: payload, format: format) : .degraded(.declined)
+        }
+    }
+
+    // A code the validator refuses is kept too: a backup comes back as it was.
+    private func matchWalletFile(_ expected: ExpectedCode?, bytes: Data) async -> BarcodeExtraction {
+        guard let expected else { return .degraded(.notAttempted) }
         switch await deps.barcodeExtract(bytes) {
         case .noBarcodeFound:
             return .degraded(.noCodeFound)
         case .decodeFailed(let reason):
             return .degraded(.failed(reason: reason))
-        case .decodedBarcode(let decodedPayload, let decodedFormat):
-            (payload, format) = (decodedPayload, decodedFormat)
+        case .decodedBarcode(let payload, let format):
+            // Bytes, since `String ==` calls canonically equivalent text equal.
+            guard format == expected.format, payload.utf8.elementsEqual(expected.payload.utf8)
+            else { return .degraded(.declined) }
+            return .confirmed(payload: payload, format: format)
         }
-        let confirmed: Bool
-        do {
-            confirmed = try await confirmBarcode(payload, format)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            confirmed = false
-        }
-        return confirmed
-            ? .confirmed(payload: payload, format: format)
-            : .degraded(.declined)
     }
 
     private func buildPersist(
-        extraction: BarcodeExtraction, displayLabel: String, bytes: Data,
-        decoded: (thumbnailBytes: Data, widthPx: Int, heightPx: Int), format: ImageFormat
+        extraction: BarcodeExtraction, label: String, bytes: Data, decoded: DecodedImage,
+        format: ImageFormat
     ) -> DocumentPersist {
         switch extraction {
         case .confirmed(let payload, let symbology):
             return .barcodedImage(
-                label: displayLabel, bytes: bytes, thumbnailBytes: decoded.thumbnailBytes,
+                label: label, bytes: bytes, thumbnailBytes: decoded.thumbnailBytes,
                 format: format, widthPx: decoded.widthPx, heightPx: decoded.heightPx,
                 barcodePayload: payload, barcodeFormat: symbology)
         case .degraded(let outcome):
             return .image(
-                label: displayLabel, bytes: bytes, thumbnailBytes: decoded.thumbnailBytes,
+                label: label, bytes: bytes, thumbnailBytes: decoded.thumbnailBytes,
                 format: format, widthPx: decoded.widthPx, heightPx: decoded.heightPx,
                 barcodeExtraction: outcome)
         }
     }
 
     /// Id and importedAt are stamped POST-persist; the consumer's storage layer
-    /// assigns its own row identity — this id names the returned model only.
+    /// assigns its own row identity, this id names the returned model only.
     private func buildImportedResult(
-        extraction: BarcodeExtraction, displayLabel: String, byteCount: Int64,
-        decoded: (thumbnailBytes: Data, widthPx: Int, heightPx: Int)
+        extraction: BarcodeExtraction, label: String, byteCount: Int64, decoded: DecodedImage
     ) -> DocumentImportResult {
         switch extraction {
         case .confirmed(let payload, let symbology):
             return .importedBarcodedImage(
                 BarcodedImageDocument(
-                    id: BarcodedImageDocumentId(deps.idGenerator()), displayLabel: displayLabel,
+                    id: BarcodedImageDocumentId(deps.idGenerator()), displayLabel: label,
                     byteCount: byteCount, widthPx: decoded.widthPx, heightPx: decoded.heightPx,
                     barcodePayload: payload, barcodeFormat: symbology,
                     importedAtEpochMs: deps.wallClock()))
         case .degraded:
             return .importedImage(
                 ImageDocument(
-                    id: ImageDocumentId(deps.idGenerator()), displayLabel: displayLabel,
+                    id: ImageDocumentId(deps.idGenerator()), displayLabel: label,
                     byteCount: byteCount, widthPx: decoded.widthPx, heightPx: decoded.heightPx,
                     importedAtEpochMs: deps.wallClock()))
         }
@@ -332,12 +411,8 @@ struct DefaultDocumentImporter: DocumentImporter {
 
     // MARK: - Bounded read
 
-    /// Read the source once, at most `maxBytes + 1` bytes — one past the cap so
-    /// an over-cap source is OBSERVED (and rejected by `rejectOversized`)
-    /// without this importer ever buffering the whole oversized file.
-    /// `unavailable` (→ unrecognized) only when the source cannot be read at
-    /// all. The `.fileURL` read runs off the cooperative pool under
-    /// `config.sourceReadTimeout` — see `withSourceReadDeadline`.
+    /// Reads at most `maxBytes + 1` bytes, so an over-cap source is seen but never buffered whole.
+    /// `.fileURL` is read off the cooperative pool under `config.sourceReadTimeout`.
     private func readBounded(_ source: DocumentImportSource) async -> BoundedSourceRead {
         let maxBytes = config.maxBytes
         switch source {
@@ -357,10 +432,8 @@ struct DefaultDocumentImporter: DocumentImporter {
     }
 
     private static func blockingFileRead(url: URL, maxBytes: Int) -> BoundedSourceRead {
-        // O_NONBLOCK so a FIFO cannot park the thread at open(); only a regular
-        // file proceeds (a FIFO or device rejects instantly, never holding a
-        // read slot). O_NONBLOCK is then cleared: regular-file reads block
-        // normally under the deadline.
+        // O_NONBLOCK so a FIFO cannot park the thread at open(); only a regular file proceeds, then
+        // the flag is cleared so it reads normally under the deadline.
         let fd = open(url.path, O_RDONLY | O_NONBLOCK)
         guard fd >= 0 else { return .unavailable }
         var status = stat()

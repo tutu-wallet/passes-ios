@@ -1,20 +1,17 @@
 import Foundation
-import PassesCore
 import PassesPDFCore
 import Testing
 
 @testable import PassesDocument
 
-/// The single bounded source read: oversize named at the importer (truncated
-/// bytes never reach a codec or persist), the off-pool `.fileURL` read and its
-/// deadline, and the payload-redacting stringification of the composite values.
+/// The single bounded source read: oversize refused at the importer, and the off-pool
+/// `.fileURL` read and its deadline.
 @Suite("Document importer source read")
 struct DocumentImporterSourceReadTests {
     // MARK: - Bounded read + oversize
 
-    /// The file read is bounded to maxBytes + 1 (never the whole bomb), and the
-    /// over-cap source is rejected AT the importer as the sniffed kind's
-    /// oversize arm: truncated bytes never reach a codec seam or persist.
+    /// The read stops at maxBytes + 1 and an over-cap source is refused at the importer, so truncated
+    /// bytes never reach a codec seam or persist.
     @Test func oversizeImageFileRejectsWithoutTouchingASeamOrPersist() async throws {
         let seams = Seams()
         let url = FileManager.default.temporaryDirectory
@@ -24,8 +21,8 @@ struct DocumentImporterSourceReadTests {
         try contents.write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
 
-        let result = try await makeImporter(seams, maxBytes: 64).import(
-            source: .fileURL(url), displayLabel: "F", persist: persistRecorder(seams))
+        let result = try await makeImporter(seams, maxBytes: 64).importKeeping(
+            .fileURL(url), seams: seams, label: "F")
         guard case .imageRejected(.oversizedAtImport) = result else {
             Issue.record("expected oversize rejection, got \(result)")
             return
@@ -39,8 +36,8 @@ struct DocumentImporterSourceReadTests {
         let seams = Seams()
         var contents = pdfBytes
         contents.append(Data(repeating: 0x55, count: 200))
-        let result = try await makeImporter(seams, maxBytes: 64).import(
-            source: .data(contents), displayLabel: "D", persist: persistRecorder(seams))
+        let result = try await makeImporter(seams, maxBytes: 64).importKeeping(
+            .data(contents), seams: seams, label: "D")
         guard case .pdfRejected(.oversizedAtImport) = result else {
             Issue.record("expected pdf oversize rejection, got \(result)")
             return
@@ -50,14 +47,14 @@ struct DocumentImporterSourceReadTests {
         #expect(seams.telemetry == ["pdf-started", "pdf-failed:oversizedAtImport"])
     }
 
-    /// Over-cap webp reports the same arm its under-cap path does — never a
+    /// Over-cap webp reports the same arm its under-cap path does, never a
     /// codec, never a misleading oversize on a container the lane refuses.
     @Test func oversizeWebpRejectsAsNotAnImage() async throws {
         let seams = Seams()
         var contents = webpBytes
         contents.append(Data(repeating: 0x55, count: 200))
-        let result = try await makeImporter(seams, maxBytes: 64).import(
-            source: .data(contents), displayLabel: "W", persist: persistRecorder(seams))
+        let result = try await makeImporter(seams, maxBytes: 64).importKeeping(
+            .data(contents), seams: seams, label: "W")
         guard case .imageRejected(.notAnImage) = result else {
             Issue.record("expected notAnImage, got \(result)")
             return
@@ -65,24 +62,24 @@ struct DocumentImporterSourceReadTests {
         #expect(seams.imageCalls.isEmpty && seams.extractCalls.isEmpty)
     }
 
-    @Test func oversizeUnrecognizedBytesStayUnrecognized() async throws {
+    @Test func oversizeBytesOfNoKnownKindAreNamedOversizedNotUnrecognized() async throws {
         let seams = Seams()
-        let result = try await makeImporter(seams, maxBytes: 64).import(
-            source: .data(Data(repeating: 0x42, count: 200)), displayLabel: "X",
-            persist: persistRecorder(seams))
-        guard case .unrecognized = result else {
-            Issue.record("expected unrecognized, got \(result)")
+        let result = try await makeImporter(seams, maxBytes: 64).importKeeping(
+            .data(Data(repeating: 0x42, count: 200)), seams: seams, label: "X")
+        guard case .oversizedUnrecognized = result else {
+            Issue.record("expected oversizedUnrecognized, got \(result)")
             return
         }
+        #expect(seams.questions.isEmpty && seams.persisted.isEmpty)
     }
 
-    @Test func unreadableFileSourceIsUnrecognized() async throws {
+    @Test func unreadableFileSourceIsNamedUnreadable() async throws {
         let seams = Seams()
         let missing = URL(fileURLWithPath: "/nonexistent/\(UUID().uuidString).bin")
-        let result = try await makeImporter(seams).import(
-            source: .fileURL(missing), displayLabel: "F", persist: persistRecorder(seams))
-        guard case .unrecognized = result else {
-            Issue.record("expected unrecognized, got \(result)")
+        let result = try await makeImporter(seams).importKeeping(
+            .fileURL(missing), seams: seams, label: "F")
+        guard case .sourceUnreadable = result else {
+            Issue.record("expected sourceUnreadable, got \(result)")
             return
         }
     }
@@ -90,16 +87,16 @@ struct DocumentImporterSourceReadTests {
     @Test func nonFileSchemeUrlIsRefusedBeforeAnyOpen() async throws {
         let seams = Seams()
         let remote = try #require(URL(string: "https://example.com/a.png"))
-        let result = try await makeImporter(seams).import(
-            source: .fileURL(remote), displayLabel: "F", persist: persistRecorder(seams))
-        guard case .unrecognized = result else {
-            Issue.record("expected unrecognized, got \(result)")
+        let result = try await makeImporter(seams).importKeeping(
+            .fileURL(remote), seams: seams, label: "F")
+        guard case .sourceUnreadable = result else {
+            Issue.record("expected sourceUnreadable, got \(result)")
             return
         }
     }
 
     /// A FIFO would block at open() forever; the regular-file gate rejects it
-    /// INSTANTLY (never parking a reader thread), folding to unrecognized.
+    /// INSTANTLY (never parking a reader thread), folding to sourceUnreadable.
     @Test func fifoSourceIsRefusedByTheRegularFileGate() async throws {
         let path = FileManager.default.temporaryDirectory
             .appendingPathComponent("walt_import_fifo_\(UUID().uuidString)").path
@@ -107,11 +104,10 @@ struct DocumentImporterSourceReadTests {
         defer { unlink(path) }
 
         let seams = Seams()
-        let result = try await makeImporter(seams).import(
-            source: .fileURL(URL(fileURLWithPath: path)), displayLabel: "F",
-            persist: persistRecorder(seams))
-        guard case .unrecognized = result else {
-            Issue.record("expected unrecognized for a FIFO, got \(result)")
+        let result = try await makeImporter(seams).importKeeping(
+            .fileURL(URL(fileURLWithPath: path)), seams: seams, label: "F")
+        guard case .sourceUnreadable = result else {
+            Issue.record("expected sourceUnreadable for a FIFO, got \(result)")
             return
         }
         #expect(seams.persisted.isEmpty)
@@ -134,9 +130,8 @@ struct DocumentImporterSourceReadTests {
         #expect(value == "timed-out")
     }
 
-    /// Past the slot ceiling a submission is REFUSED — resolved immediately with
-    /// the timeout value, running nothing (the decode banks' refusal shape) —
-    /// and a released slot admits the next read.
+    /// Past the slot ceiling a submission is refused at once, running nothing; a released slot
+    /// admits the next read.
     @Test func aFullSlotBankRefusesImmediatelyAndReleasesAdmitTheNext() async {
         let slots = SourceReadSlots(capacity: 1)
         let holder = DispatchSemaphore(value: 0)
@@ -185,52 +180,5 @@ struct DocumentImporterSourceReadTests {
             defer { lock.unlock() }
             return value
         }
-    }
-
-    // MARK: - Cancellation
-
-    /// The bounded waits return values rather than throwing, so cancellation is
-    /// surfaced before persist: an abandoned import stores nothing. The confirm
-    /// hook cancels its own task, so the cancel always lands before persist.
-    @Test func aCancelledImportPersistsNothing() async {
-        let seams = Seams()
-        seams.extractResult = .decodedBarcode(payload: secretPayload, format: .pdf417)
-        let task = Task {
-            try await makeImporter(seams).import(
-                source: .data(pngBytes), displayLabel: "P",
-                confirmBarcode: { _, _ in
-                    withUnsafeCurrentTask { $0?.cancel() }
-                    return true
-                },
-                persist: persistRecorder(seams))
-        }
-        await #expect(throws: CancellationError.self) { _ = try await task.value }
-        #expect(seams.extractCalls.count == 1)
-        #expect(seams.persisted.isEmpty)
-    }
-
-    // MARK: - Payload redaction
-
-    /// The confirmed arm legitimately CARRIES the payload — but printing it must
-    /// not leak it: both the persist value and the returned model redact.
-    @Test func confirmedCompositeStringificationRedactsThePayload() async throws {
-        let seams = Seams()
-        seams.extractResult = .decodedBarcode(payload: secretPayload, format: .pdf417)
-        let result = try await makeImporter(seams).import(
-            source: .data(pngBytes), displayLabel: "P",
-            confirmBarcode: { _, _ in true }, persist: persistRecorder(seams))
-        let persisted = try #require(seams.persisted.first)
-        #expect(!String(describing: persisted).contains(secretPayload))
-        #expect(!String(reflecting: persisted).contains(secretPayload))
-        guard case .importedBarcodedImage(let doc) = result else {
-            Issue.record("expected composite, got \(result)")
-            return
-        }
-        #expect(doc.barcodePayload == secretPayload, "the VALUE still carries it")
-        #expect(!String(describing: doc).contains(secretPayload))
-        #expect(!String(reflecting: doc).contains(secretPayload))
-        // D4 pin: the label is the caller's, verbatim — never payload-derived.
-        #expect(persisted.label == "P")
-        #expect(doc.displayLabel == "P")
     }
 }

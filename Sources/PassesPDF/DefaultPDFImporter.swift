@@ -1,81 +1,47 @@
+import CoreGraphics
 import Foundation
 import PassesPDFCore
 
-/// The orchestration sequence mirrors Android's `DefaultPdfImporter` step by
-/// step, minus the SDK gate (no per-OS-version floor on iOS once the package
-/// minimum is met) and the memfd allocation (PDFKit takes a `Data` buffer
-/// directly):
-///
-///  1. Materialize the source to a bounded, in-memory byte buffer with a
-///     fail-fast cap.
-///  2. Header-sniff the first 8 bytes - before connecting the renderer
-///     session.
-///  3. Connect the renderer session, probe, render(page 0).
-///  4. Encode the page-zero render to PNG.
-///  5. Hand off to the consumer's `persist` callback.
-///
-/// Each step's rejection routes back into
-/// ``PassesPDFCore/DocumentRejectedKind``; the renderer session is closed in
-/// a `defer` regardless of outcome.
-///
-/// Rejection-arm routing keeps trust bands distinct:
-///
-///  - ``PassesPDFCore/DocumentRejectedKind/rendererFailed`` is reserved for
-///    the connect -> probe -> render window. A spike here is the signal that
-///    PDFKit may have refused a file.
-///  - ``PassesPDFCore/DocumentRejectedKind/encoderFailed`` covers
-///    post-render PNG encoding failures. A spike here is "the renderer
-///    succeeded but the PNG path blew up."
-///  - ``PassesPDFCore/DocumentRejectedKind/storageHandoffFailed`` is
-///    reserved for `persist` throws. A spike here points the on-call at the
-///    consumer's storage layer, not the renderer.
-///
-/// `CancellationError` is rethrown from the encode and persist wrap points so
-/// a parent-scope cancel during import surfaces as cancellation, preserving
-/// structured concurrency instead of silently converting cancellation into
-/// an import rejection.
+/// Reads bounded, sniffs, renders every page, closes the session, then asks and persists. Arms: `rendererFailed`
+/// for connect to render, `encoderFailed` for PNG encoding, `storageHandoffFailed` for `confirm` or `persist`.
 package final class DefaultPDFImporter: PDFImporter {
-    /// Internal seams folded into one record so the initializer stays
-    /// readable. Every field is independently overridable from tests;
-    /// production callers never construct ``Deps`` directly because the
-    /// public ``makePDFImporter(config:)`` factory builds
-    /// ``DefaultPDFImporter`` with the production defaults.
+    /// Test seams; the public factory builds the importer with these defaults.
     package struct Deps: Sendable {
         package let sessionFactory: any RendererSessionFactory
         package let thumbnailEncoder: any ThumbnailEncoder
         package let now: @Sendable () -> Int64
         package let idGenerator: @Sendable () -> String
         package let clockEpochMs: @Sendable () -> Int64
+        package let maxTotalRasterBytes: Int64
 
         package init(
             sessionFactory: any RendererSessionFactory = PDFKitRendererSessionFactory(),
             thumbnailEncoder: any ThumbnailEncoder = PNGThumbnailEncoder(),
             now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
             idGenerator: @escaping @Sendable () -> String = { UUID().uuidString },
-            clockEpochMs: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
+            clockEpochMs: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
+            maxTotalRasterBytes: Int64 = DefaultPDFImporter.maxTotalRasterBytes
         ) {
             self.sessionFactory = sessionFactory
             self.thumbnailEncoder = thumbnailEncoder
             self.now = now
             self.idGenerator = idGenerator
             self.clockEpochMs = clockEpochMs
+            self.maxTotalRasterBytes = maxTotalRasterBytes
         }
     }
 
-    /// Thumbnail dimensions for the smoke render. 600 x 800 = 480 000 px,
-    /// comfortably below the renderer's 4 MP cap, with an aspect ratio close
-    /// to the 4:3 tile the document UI renders into.
+    /// 600 x 800 is well inside the renderer's 4 MP cap and near the 4:3 tile it fills.
     package static let thumbWidthPx: Int = 600
     package static let thumbHeightPx: Int = 800
 
-    /// Pixel budget for each persisted page raster (ios-dts.16 render-once).
-    /// A deliberate literal — `PDFKitRenderer.maxPixels` sits behind
-    /// `#if canImport(PDFKit)` so it cannot be referenced here; the equality
-    /// is pinned by `pageRasterBudgetMatchesRendererCap` instead. Same value
-    /// as the full-screen surface's former live-render ceiling, so stored
-    /// rasters carry the fidelity the display path used to request — import
-    /// is now the ONLY place the original bytes meet a PDF parser.
+    /// Pixel budget per stored page raster, a literal because `PDFKitRenderer.maxPixels` is behind
+    /// `canImport(PDFKit)`; `pageRasterBudgetMatchesRendererCap` pins the two equal.
     package static let pageRasterMaxPixels: Int64 = 4 * 1024 * 1024
+
+    /// What storage accepts for one document's page rasters together, a literal because this module
+    /// does not depend on `PassesStorage`; a test pins the two equal.
+    package static let maxTotalRasterBytes: Int64 = 100 * 1024 * 1024
 
     package static let headerBytes: Int = 8
     /// Read buffer for the materialization loop. 64 KiB matches a typical
@@ -99,6 +65,21 @@ package final class DefaultPDFImporter: PDFImporter {
                 _ pageRasters: [StoredPageRaster]
             ) async throws -> Void
     ) async throws -> PDFImportResult {
+        try await `import`(source: source, displayLabel: displayLabel, confirm: nil, persist: persist)
+    }
+
+    /// `import` with a question, asked once after every render, whose answer is the label
+    /// to store. Its preview is page 0's raster inside `DocumentPreviewBounds`.
+    package func `import`(
+        source: PDFImportSource,
+        displayLabel: String,
+        confirm: (@Sendable (_ pageCount: Int, _ preview: CGImage) async throws -> String)?,
+        persist:
+            @Sendable (
+                _ label: String, _ pdfBytes: Data, _ pageCount: Int, _ thumbnailBytes: Data,
+                _ pageRasters: [StoredPageRaster]
+            ) async throws -> Void
+    ) async throws -> PDFImportResult {
         let startedAt = deps.now()
         config.telemetryGuard.onImportStarted()
 
@@ -110,15 +91,48 @@ package final class DefaultPDFImporter: PDFImporter {
             return result
         }
 
-        let session = await deps.sessionFactory.connect()
-        defer { session.close() }
-        return try await renderAndPersist(
-            session: session,
-            bytes: bytes,
-            displayLabel: displayLabel,
-            persist: persist,
-            startedAt: startedAt
+        let drawn: Drawn
+        switch try await connectAndDraw(bytes: bytes, withPreview: confirm != nil) {
+        case .rejected(let kind):
+            return rejectAndReport(kind, startedAt: startedAt)
+        case .ok(let pages):
+            drawn = pages
+        }
+
+        // The user's own time over the question is no part of an import's duration.
+        var waited: Int64 = 0
+        var label = displayLabel
+        do {
+            // The renders return values, so a cancellation raised during them surfaces here.
+            try Task.checkCancellation()
+            if let confirm, let preview = drawn.preview {
+                let askedAt = deps.now()
+                defer { waited = deps.now() - askedAt }
+                label = try await confirm(drawn.pageCount, preview)
+                try Task.checkCancellation()
+            }
+            try await persist(label, bytes, drawn.pageCount, drawn.thumbnailBytes, drawn.pageRasters)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return rejectAndReport(.storageHandoffFailed, startedAt: startedAt + waited)
+        }
+
+        let doc = PDFDocument(
+            id: PDFDocumentId(deps.idGenerator()),
+            displayLabel: label,
+            byteCount: Int64(bytes.count),
+            pageCount: drawn.pageCount,
+            importedAtEpochMs: deps.clockEpochMs()
         )
+        config.telemetryGuard.onImportSucceeded(
+            event: DocumentImportSucceededEvent(
+                byteCount: doc.byteCount,
+                pageCount: doc.pageCount,
+                durationMillis: deps.now() - startedAt - waited
+            )
+        )
+        return .imported(doc: doc)
     }
 
     // MARK: - Materialization
@@ -190,23 +204,29 @@ package final class DefaultPDFImporter: PDFImporter {
         return .bytes(data)
     }
 
-    // MARK: - Render + persist
+    // MARK: - Render
 
-    private func renderAndPersist(
-        session: RendererSession,
-        bytes: Data,
-        displayLabel: String,
-        persist:
-            @Sendable (
-                _ label: String, _ pdfBytes: Data, _ pageCount: Int, _ thumbnailBytes: Data,
-                _ pageRasters: [StoredPageRaster]
-            ) async throws -> Void,
-        startedAt: Int64
-    ) async throws -> PDFImportResult {
+    private struct Drawn {
+        let pageCount: Int
+        let thumbnailBytes: Data
+        let pageRasters: [StoredPageRaster]
+        let preview: CGImage?
+    }
+
+    private enum DrawOutcome {
+        case ok(Drawn)
+        case rejected(DocumentRejectedKind)
+    }
+
+    /// The session lives no longer than this call: nothing holds it while the user thinks.
+    private func connectAndDraw(bytes: Data, withPreview: Bool) async throws -> DrawOutcome {
+        let session = await deps.sessionFactory.connect()
+        defer { session.close() }
+
         let pages: Int
         switch await session.client.probe(pdf: bytes) {
         case .rejected(let kind):
-            return rejectAndReport(kind, startedAt: startedAt)
+            return .rejected(kind)
         case .ok(let count):
             pages = count
         }
@@ -218,86 +238,62 @@ package final class DefaultPDFImporter: PDFImporter {
             heightPx: Self.thumbHeightPx,
             sourceRect: .fullPage
         )
-        switch renderResult {
-        case .rejected(let kind):
-            return rejectAndReport(kind, startedAt: startedAt)
-        case .ok:
-            break
+        if case .rejected(let kind) = renderResult {
+            return .rejected(kind)
         }
 
         let thumbnailBytes: Data
         do {
             thumbnailBytes = try deps.thumbnailEncoder.encode(render: renderResult)
         } catch is CancellationError {
-            // CancellationError is part of structured concurrency: catching
-            // it here would silently convert a parent-scope cancel into an
-            // `encoderFailed` rejection, breaking the parent's "import was
-            // cancelled" signal. Rethrow lets the cancellation propagate.
+            // Folding this into `encoderFailed` would hide the parent's cancel from it.
             throw CancellationError()
         } catch {
-            return rejectAndReport(.encoderFailed, startedAt: startedAt)
+            return .rejected(.encoderFailed)
         }
 
-        let pageRasters: [StoredPageRaster]
-        switch try await renderPageRasters(client: session.client, bytes: bytes, pages: pages) {
+        let rasterPass = try await renderPageRasters(
+            client: session.client, bytes: bytes, pages: pages, withPreview: withPreview)
+        switch rasterPass {
         case .rejected(let kind):
-            return rejectAndReport(kind, startedAt: startedAt)
-        case .ok(let rasters):
-            pageRasters = rasters
+            return .rejected(kind)
+        case .ok(let rasters, let preview):
+            // A caller with a question is never skipped past it.
+            if withPreview, preview == nil { return .rejected(.rendererFailed) }
+            return .ok(
+                Drawn(
+                    pageCount: pages, thumbnailBytes: thumbnailBytes, pageRasters: rasters,
+                    preview: preview))
         }
-
-        do {
-            try await persist(displayLabel, bytes, pages, thumbnailBytes, pageRasters)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            return rejectAndReport(.storageHandoffFailed, startedAt: startedAt)
-        }
-
-        let doc = PDFDocument(
-            id: PDFDocumentId(deps.idGenerator()),
-            displayLabel: displayLabel,
-            byteCount: Int64(bytes.count),
-            pageCount: pages,
-            importedAtEpochMs: deps.clockEpochMs()
-        )
-        config.telemetryGuard.onImportSucceeded(
-            event: DocumentImportSucceededEvent(
-                byteCount: doc.byteCount,
-                pageCount: doc.pageCount,
-                durationMillis: deps.now() - startedAt
-            )
-        )
-        return .imported(doc: doc)
     }
 
     private enum RasterPassOutcome {
-        case ok([StoredPageRaster])
+        case ok([StoredPageRaster], preview: CGImage?)
         case rejected(DocumentRejectedKind)
     }
 
-    /// The render-once raster pass (ios-dts.16): every page is rasterised here, at
-    /// import, and persisted; display consumes the stored rasters and never hands the
-    /// original bytes to a PDF parser again. The streaming batch entry point opens the
-    /// document once for the whole pass AND lets each raw ~16 MiB render buffer be
-    /// encoded-and-released before the next page renders, so import peak holds one
-    /// render buffer plus the accumulating PNGs. A failure on ANY page rejects the
-    /// whole import — a partially-rasterised document would reintroduce the re-parse
-    /// path this exists to remove. Encoder cancellation rethrows (structured
-    /// concurrency, same rule as the thumbnail leg).
+    /// Every page is rasterised once, at import, so display never parses the original again; each raw
+    /// buffer is released before the next render, and a failure on any page rejects the whole import.
     private func renderPageRasters(
         client: any PDFRendererBinder,
         bytes: Data,
-        pages: Int
+        pages: Int,
+        withPreview: Bool
     ) async throws -> RasterPassOutcome {
         let batch = BatchRasterState()
         let encoder = deps.thumbnailEncoder
+        let maxTotal = deps.maxTotalRasterBytes
         await client.renderAllFitted(
             pdf: bytes,
             pageCount: pages,
             maxPixels: Self.pageRasterMaxPixels
-        ) { _, result in
-            guard case .ok(_, let widthPx, let heightPx, _) = result else {
+        ) { page, result in
+            // A cancelled import renders no further page.
+            if Task.isCancelled {
+                batch.cancelled = true
+                return false
+            }
+            guard case .ok(let pixels, let widthPx, let heightPx, _) = result else {
                 if case .rejected(let kind) = result {
                     batch.rejection = kind
                 } else {
@@ -310,6 +306,17 @@ package final class DefaultPDFImporter: PDFImporter {
                 batch.rasters.append(
                     StoredPageRaster(pngBytes: pngBytes, widthPx: widthPx, heightPx: heightPx)
                 )
+                // Storage would refuse the set anyway, so nobody is asked about it.
+                batch.totalBytes += Int64(pngBytes.count)
+                if batch.totalBytes > maxTotal {
+                    batch.rejection = .oversizedAtImport
+                    return false
+                }
+                // The preview is page 0's stored pixels, taken before they are released.
+                if withPreview, page == 0 {
+                    let raster = try rasterImage(pixels: pixels, widthPx: widthPx, heightPx: heightPx)
+                    batch.preview = scaledToPreview(raster, turnToFit: false)
+                }
                 return true
             } catch is CancellationError {
                 batch.cancelled = true
@@ -328,17 +335,17 @@ package final class DefaultPDFImporter: PDFImporter {
         guard batch.rasters.count == pages else {
             return .rejected(.rendererFailed)
         }
-        return .ok(batch.rasters)
+        return .ok(batch.rasters, preview: batch.preview)
     }
 
-    /// Accumulator for the streaming raster pass. `@unchecked Sendable` per the repo
-    /// policy: the `renderAllFitted` contract delivers pages serially, so the mutable
-    /// state is never touched concurrently; the annotation only satisfies the
-    /// `@Sendable` closure capture.
+    /// `@unchecked Sendable`: `renderAllFitted` delivers pages serially, so the state is never
+    /// touched concurrently.
     private final class BatchRasterState: @unchecked Sendable {
         var rasters: [StoredPageRaster] = []
         var rejection: DocumentRejectedKind?
         var cancelled = false
+        var totalBytes: Int64 = 0
+        var preview: CGImage?
     }
 
     private func rejectAndReport(

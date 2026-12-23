@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import PassesCore
 import PassesPDFCore
@@ -13,19 +14,40 @@ let webpBytes = Data("RIFF".utf8) + Data([0, 0, 0, 0]) + Data("WEBP".utf8) + Dat
 let secretPayload = "M1DOE/JANE       EABC123 SFOJFK"
 let fixedWallClockMs: Int64 = 1_700_000_000_000
 
+/// A blank bitmap standing in for a raster Walt produced.
+func blankImage(width: Int = 4, height: Int = 3) -> CGImage {
+    CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    )!.makeImage()!
+}
+
 /// Call-recording seams with benign defaults; each test overrides only the
 /// arm it exercises (Android's importer() helper).
 final class Seams: @unchecked Sendable {
     let lock = NSLock()
     var pdfCalls: [(bytes: Data, label: String)] = []
-    var imageCalls: [(bytes: Data, maxPx: Int)] = []
+    var imageCalls: [(bytes: Data, maxPx: Int, withPreview: Bool)] = []
     var extractCalls: [Data] = []
     var persisted: [DocumentPersist] = []
     var telemetry: [String] = []
+    var questions: [DocumentImportQuestion] = []
+    var storedBeforeAsking = false
+    var durations: [Int64] = []
+    var clockMs: Int64 = 0
+    var cancelsDuring: Stage?
+
+    enum Stage: CaseIterable { case imageDecode, barcodeExtract }
+
+    func cancelTask(if stage: Stage) {
+        if cancelsDuring == stage { withUnsafeCurrentTask { $0?.cancel() } }
+    }
 
     var pdfResult: PDFImportResult = .rejected(kind: .notAPdf)
     var imageOutcome = ImageDecodeOutcome.decoded(
-        thumbnailBytes: Data([0xAA]), widthPx: 800, heightPx: 600)
+        thumbnailBytes: Data([0xAA]), widthPx: 800, heightPx: 600, preview: nil)
+    let preview = blankImage()
     var extractResult = BarcodeDecodeResult.noBarcodeFound
     var persistError: (any Error)?
 
@@ -40,9 +62,11 @@ struct RecordingGuard: ImageImportTelemetryGuard {
     let seams: Seams
     func onImportStarted() { seams.record("started") }
     func onImportSucceeded(event: ImageImportSucceededEvent) {
+        seams.lock.withLock { seams.durations.append(event.durationMillis) }
         seams.record("ok:\(event.format):\(event.widthPx):\(event.heightPx)")
     }
     func onImportFailed(event: ImageImportFailedEvent) {
+        seams.lock.withLock { seams.durations.append(event.durationMillis) }
         seams.record("failed:\(event.outcome)")
     }
 }
@@ -69,22 +93,32 @@ func makeImporter(
     config.pdfConfig = PDFImportConfig(telemetryGuard: RecordingPdfGuard(seams: seams))
     config.imageTelemetryGuard = RecordingGuard(seams: seams)
     let deps = DefaultDocumentImporter.Deps(
-        pdfImport: { bytes, label, persist in
+        pdfImport: { bytes, label, confirm, persist in
             seams.lock.withLock { seams.pdfCalls.append((bytes, label)) }
-            if case .imported = seams.pdfResult {
-                try await persist(label, bytes, 3, Data([0xBB]), [])
-            }
-            return seams.pdfResult
+            guard case .imported(let doc) = seams.pdfResult else { return seams.pdfResult }
+            var chosen = label
+            if let confirm { chosen = try await confirm(3, seams.preview) }
+            try await persist(chosen, bytes, 3, Data([0xBB]), [])
+            return .imported(
+                doc: PDFDocument(
+                    id: doc.id, displayLabel: chosen, byteCount: Int64(bytes.count), pageCount: 3,
+                    importedAtEpochMs: doc.importedAtEpochMs))
         },
-        imageDecode: { bytes, maxPx in
-            seams.lock.withLock { seams.imageCalls.append((bytes, maxPx)) }
-            return seams.imageOutcome
+        imageDecode: { bytes, maxPx, withPreview in
+            seams.lock.withLock { seams.imageCalls.append((bytes, maxPx, withPreview)) }
+            seams.cancelTask(if: .imageDecode)
+            guard case .decoded(let thumbnail, let width, let height, _) = seams.imageOutcome
+            else { return seams.imageOutcome }
+            return .decoded(
+                thumbnailBytes: thumbnail, widthPx: width, heightPx: height,
+                preview: withPreview ? seams.preview : nil)
         },
         barcodeExtract: { bytes in
             seams.lock.withLock { seams.extractCalls.append(bytes) }
+            seams.cancelTask(if: .barcodeExtract)
             return seams.extractResult
         },
-        now: { 0 },
+        now: { seams.lock.withLock { seams.clockMs } },
         wallClock: { fixedWallClockMs },
         idGenerator: { "fixed-id" }
     )
@@ -98,11 +132,33 @@ func persistRecorder(_ seams: Seams) -> @Sendable (DocumentPersist) async throws
     }
 }
 
-/// The sniff-and-branch import orchestration (mirror of Android
-/// `DocumentImporterTest`, ios-dts.3): magic routing, per-backend rejection
-/// mapping, the composite second decode over the SAME once-read bytes, the
-/// confirmBarcode hook contract, the exactly-once persist guarantee, and the
-/// payload-free degrade taxonomy at the persist seam.
+/// Records each question and answers it; `label` nil answers with the suggested name.
+func answering(
+    _ seams: Seams, label: String? = nil, keepCode: Bool = true
+) -> @Sendable (DocumentImportQuestion) async throws -> DocumentImportAnswer {
+    { question in
+        seams.lock.withLock {
+            seams.questions.append(question)
+            seams.storedBeforeAsking = seams.storedBeforeAsking || !seams.persisted.isEmpty
+        }
+        return DocumentImportAnswer(label: label ?? question.label, keepCode: keepCode)
+    }
+}
+
+extension DocumentImporter {
+    /// `import` with a host that keeps what it is offered.
+    func importKeeping(
+        _ source: DocumentImportSource, seams: Seams, label: String = "P",
+        lookForCode: Bool = true, keepCode: Bool = true
+    ) async throws -> DocumentImportResult {
+        try await `import`(
+            source: source, displayLabel: label, lookForCode: lookForCode,
+            confirm: answering(seams, keepCode: keepCode), persist: persistRecorder(seams))
+    }
+}
+
+/// Sniff-and-branch orchestration (mirror of Android `DocumentImporterTest`): routing, rejection
+/// mapping, the second decode over the same bytes, exactly-once persist and the degrade reasons.
 @Suite("Document importer")
 struct DocumentImporterTests {
 
@@ -114,9 +170,8 @@ struct DocumentImporterTests {
             doc: PDFDocument(
                 id: PDFDocumentId("p"), displayLabel: "Doc", byteCount: 16, pageCount: 3,
                 importedAtEpochMs: 1))
-        let result = try await makeImporter(seams).import(
-            source: .data(pdfBytes), displayLabel: "Doc",
-            persist: persistRecorder(seams))
+        let result = try await makeImporter(seams).importKeeping(
+            .data(pdfBytes), seams: seams, label: "Doc")
 
         guard case .importedPdf = result else {
             Issue.record("expected importedPdf, got \(result)")
@@ -139,8 +194,8 @@ struct DocumentImporterTests {
     @Test func pdfBackendStorageHandoffFailureHoistsToTheSharedArm() async throws {
         let seams = Seams()
         seams.pdfResult = .rejected(kind: .storageHandoffFailed)
-        let result = try await makeImporter(seams).import(
-            source: .data(pdfBytes), displayLabel: "D", persist: persistRecorder(seams))
+        let result = try await makeImporter(seams).importKeeping(
+            .data(pdfBytes), seams: seams, label: "D")
         guard case .storageHandoffFailed = result else {
             Issue.record("expected storageHandoffFailed, got \(result)")
             return
@@ -150,8 +205,8 @@ struct DocumentImporterTests {
     @Test func pdfBackendOtherRejectionMapsToPdfRejectedWithTheSameKind() async throws {
         let seams = Seams()
         seams.pdfResult = .rejected(kind: .rendererFailed)
-        let result = try await makeImporter(seams).import(
-            source: .data(pdfBytes), displayLabel: "D", persist: persistRecorder(seams))
+        let result = try await makeImporter(seams).importKeeping(
+            .data(pdfBytes), seams: seams, label: "D")
         guard case .pdfRejected(let kind) = result else {
             Issue.record("expected pdfRejected, got \(result)")
             return
@@ -161,8 +216,8 @@ struct DocumentImporterTests {
 
     @Test func imageMagicPersistsOriginalBytesWithDimensions() async throws {
         let seams = Seams()
-        let result = try await makeImporter(seams).import(
-            source: .data(pngBytes), displayLabel: "Pic", persist: persistRecorder(seams))
+        let result = try await makeImporter(seams).importKeeping(
+            .data(pngBytes), seams: seams, label: "Pic")
 
         guard case .importedImage(let doc) = result else {
             Issue.record("expected importedImage, got \(result)")
@@ -186,15 +241,14 @@ struct DocumentImporterTests {
         #expect(format == .png)
         #expect(width == 800)
         #expect(height == 600)
-        #expect(extraction == .notAttempted)
+        #expect(extraction == .noCodeFound)
         #expect(seams.telemetry == ["started", "ok:png:800:600"])
     }
 
     @Test func unrecognizedBytesReturnUnrecognizedAndTouchNoBackend() async throws {
         let seams = Seams()
-        let result = try await makeImporter(seams).import(
-            source: .data(Data([1, 2, 3, 4, 5, 6, 7, 8])), displayLabel: "X",
-            persist: persistRecorder(seams))
+        let result = try await makeImporter(seams).importKeeping(
+            .data(Data([1, 2, 3, 4, 5, 6, 7, 8])), seams: seams, label: "X")
         guard case .unrecognized = result else {
             Issue.record("expected unrecognized, got \(result)")
             return
@@ -204,13 +258,12 @@ struct DocumentImporterTests {
         #expect(seams.telemetry.isEmpty)
     }
 
-    /// The §7 term: webp is enforced-unreachable AT THE SNIFF — the bytes never
+    /// The §7 term: webp is enforced-unreachable AT THE SNIFF, the bytes never
     /// touch a codec (the image seam is not called), rejecting before any decode.
     @Test func webpSniffsButIsRejectedBeforeAnyDecode() async throws {
         let seams = Seams()
-        let result = try await makeImporter(seams).import(
-            source: .data(webpBytes), displayLabel: "W",
-            confirmBarcode: { _, _ in true }, persist: persistRecorder(seams))
+        let result = try await makeImporter(seams).importKeeping(
+            .data(webpBytes), seams: seams, label: "W")
         guard case .imageRejected(let kind) = result else {
             Issue.record("expected imageRejected, got \(result)")
             return
@@ -227,8 +280,8 @@ struct DocumentImporterTests {
     @Test func imageDecodeRejectionMapsToImageRejectedAndEmitsDecodeTelemetry() async throws {
         let seams = Seams()
         seams.imageOutcome = .rejected(.dimensionsTooLarge)
-        let result = try await makeImporter(seams).import(
-            source: .data(pngBytes), displayLabel: "P", persist: persistRecorder(seams))
+        let result = try await makeImporter(seams).importKeeping(
+            .data(pngBytes), seams: seams, label: "P")
         guard case .imageRejected(let kind) = result else {
             Issue.record("expected imageRejected, got \(result)")
             return
@@ -242,8 +295,8 @@ struct DocumentImporterTests {
         struct Boom: Error {}
         let seams = Seams()
         seams.persistError = Boom()
-        let result = try await makeImporter(seams).import(
-            source: .data(pngBytes), displayLabel: "P", persist: persistRecorder(seams))
+        let result = try await makeImporter(seams).importKeeping(
+            .data(pngBytes), seams: seams, label: "P")
         guard case .storageHandoffFailed = result else {
             Issue.record("expected storageHandoffFailed, got \(result)")
             return
@@ -251,14 +304,13 @@ struct DocumentImporterTests {
         #expect(seams.telemetry == ["started", "failed:storageHandoff"])
     }
 
-    // MARK: - Composite (wpass-8lu mirror)
+    // MARK: - Composite
 
     @Test func imageWithBarcodeRoutesToCompositeAndPersistsPayloadAndFormat() async throws {
         let seams = Seams()
         seams.extractResult = .decodedBarcode(payload: "LOYAL-42", format: .qr)
-        let result = try await makeImporter(seams).import(
-            source: .data(pngBytes), displayLabel: "Card",
-            confirmBarcode: { _, _ in true }, persist: persistRecorder(seams))
+        let result = try await makeImporter(seams).importKeeping(
+            .data(pngBytes), seams: seams, label: "Card")
 
         guard case .importedBarcodedImage(let doc) = result else {
             Issue.record("expected composite, got \(result)")
@@ -287,9 +339,8 @@ struct DocumentImporterTests {
     @Test func imageWithNoBarcodeDegradesToPlainImage() async throws {
         let seams = Seams()
         seams.extractResult = .noBarcodeFound
-        let result = try await makeImporter(seams).import(
-            source: .data(pngBytes), displayLabel: "P",
-            confirmBarcode: { _, _ in true }, persist: persistRecorder(seams))
+        let result = try await makeImporter(seams).importKeeping(
+            .data(pngBytes), seams: seams, label: "P")
         guard case .importedImage = result else {
             Issue.record("expected plain image, got \(result)")
             return
@@ -300,9 +351,8 @@ struct DocumentImporterTests {
     @Test func barcodeExtractionFailureDegradesToPlainImageRatherThanFailingImport() async throws {
         let seams = Seams()
         seams.extractResult = .decodeFailed(reason: .imageDecodeFailed)
-        let result = try await makeImporter(seams).import(
-            source: .data(pngBytes), displayLabel: "P",
-            confirmBarcode: { _, _ in true }, persist: persistRecorder(seams))
+        let result = try await makeImporter(seams).importKeeping(
+            .data(pngBytes), seams: seams, label: "P")
         guard case .importedImage = result else {
             Issue.record("expected plain image, got \(result)")
             return
@@ -310,7 +360,7 @@ struct DocumentImporterTests {
         #expect(seams.persisted.first?.imageExtraction == .failed(reason: .imageDecodeFailed))
     }
 
-    // MARK: - Degrade-reason distinctness (wpass-pl7.5 mirror)
+    // MARK: - Degrade-reason distinctness
 
     @Test func timedOutAndOversizeExtractionsProduceDistinguishableReasonsAtTheSeam() async throws {
         let timedOut = await persistedImageExtraction(for: .decodeTimedOut)
@@ -331,9 +381,8 @@ struct DocumentImporterTests {
     @Test func aDeclinedReadDegradesToAPlainImageNamingItselfAndCarryingNoPayload() async throws {
         let seams = Seams()
         seams.extractResult = .decodedBarcode(payload: secretPayload, format: .pdf417)
-        let result = try await makeImporter(seams).import(
-            source: .data(pngBytes), displayLabel: "P",
-            confirmBarcode: { _, _ in false }, persist: persistRecorder(seams))
+        let result = try await makeImporter(seams).importKeeping(
+            .data(pngBytes), seams: seams, label: "P", keepCode: false)
         guard case .importedImage = result else {
             Issue.record("expected plain image, got \(result)")
             return
@@ -345,76 +394,10 @@ struct DocumentImporterTests {
         #expect(!String(describing: persisted).contains(secretPayload))
     }
 
-    // MARK: - Hook contract
-
-    @Test func withoutAConfirmHookExtractionIsSkippedAndTheResultIsAPlainImage() async throws {
-        let seams = Seams()
-        seams.extractResult = .decodedBarcode(payload: "WOULD-BE-FOUND", format: .qr)
-        let result = try await makeImporter(seams).import(
-            source: .data(pngBytes), displayLabel: "P", persist: persistRecorder(seams))
-        guard case .importedImage = result else {
-            Issue.record("expected plain image, got \(result)")
-            return
-        }
-        #expect(seams.extractCalls.isEmpty, "no hook means extraction never runs")
-        #expect(seams.persisted.first?.imageExtraction == .notAttempted)
-    }
-
-    @Test func confirmHookThrowingNonCancellationDegradesToPlainImage() async throws {
-        struct ConfirmUiCrashed: Error {}
-        let seams = Seams()
-        seams.extractResult = .decodedBarcode(payload: "X", format: .qr)
-        let result = try await makeImporter(seams).import(
-            source: .data(pngBytes), displayLabel: "P",
-            confirmBarcode: { _, _ in throw ConfirmUiCrashed() },
-            persist: persistRecorder(seams))
-        guard case .importedImage = result else {
-            Issue.record("expected plain image, got \(result)")
-            return
-        }
-        #expect(seams.persisted.first?.imageExtraction == .declined)
-    }
-
-    @Test func confirmHookCancellationPropagatesOutOfImportAndPersistsNothing() async {
-        let seams = Seams()
-        seams.extractResult = .decodedBarcode(payload: "X", format: .qr)
-        do {
-            _ = try await makeImporter(seams).import(
-                source: .data(pngBytes), displayLabel: "P",
-                confirmBarcode: { _, _ in throw CancellationError() },
-                persist: persistRecorder(seams))
-            Issue.record("cancellation must propagate")
-        } catch is CancellationError {
-            #expect(seams.persisted.isEmpty)
-        } catch {
-            Issue.record("expected CancellationError, got \(error)")
-        }
-    }
-
-    @Test func confirmHookSeesTheDecodedPayloadBeforePersist() async throws {
-        let seams = Seams()
-        seams.extractResult = .decodedBarcode(payload: "SEEN-FIRST", format: .ean13)
-        nonisolated(unsafe) var seen: (String, ScannableFormat)?
-        nonisolated(unsafe) var persistedBeforeHook = false
-        _ = try await makeImporter(seams).import(
-            source: .data(pngBytes), displayLabel: "P",
-            confirmBarcode: { payload, format in
-                seen = (payload, format)
-                persistedBeforeHook = !seams.persisted.isEmpty
-                return true
-            },
-            persist: persistRecorder(seams))
-        #expect(seen?.0 == "SEEN-FIRST")
-        #expect(seen?.1 == .ean13)
-        #expect(!persistedBeforeHook, "the hook fires BEFORE persist")
-    }
-
     @Test func pdfWithEmbeddedBytesNeverRunsBarcodeExtraction() async throws {
         let seams = Seams()
         seams.pdfResult = .rejected(kind: .rendererFailed)
-        _ = try await makeImporter(seams).import(
-            source: .data(pdfBytes), displayLabel: "D",
-            confirmBarcode: { _, _ in true }, persist: persistRecorder(seams))
+        _ = try await makeImporter(seams).importKeeping(.data(pdfBytes), seams: seams)
         #expect(seams.extractCalls.isEmpty)
     }
 
@@ -425,9 +408,8 @@ struct DocumentImporterTests {
     ) async -> BarcodeExtractionOutcome? {
         let seams = Seams()
         seams.extractResult = .decodeFailed(reason: reason)
-        _ = try? await makeImporter(seams).import(
-            source: .data(pngBytes), displayLabel: "P",
-            confirmBarcode: { _, _ in true }, persist: persistRecorder(seams))
+        _ = try? await makeImporter(seams).importKeeping(
+            .data(pngBytes), seams: seams, label: "P")
         return seams.persisted.first?.imageExtraction
     }
 }

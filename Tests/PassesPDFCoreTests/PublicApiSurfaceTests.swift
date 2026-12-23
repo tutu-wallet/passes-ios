@@ -3,15 +3,8 @@ import Testing
 
 @testable import PassesPDFCore
 
-/// Locks the public API surface of `PassesPDFCore`. There is no renderer or import
-/// implementation yet (those land in the PassesPDF bead); these tests target two things:
-///
-///  1. Drift detection - every sum-type arm and enum value referenced by the import
-///     contract is reachable from a test. Removing an arm fails compilation; adding one
-///     without updating the `DocumentRejectedKind` enum fails compilation in consumer
-///     `switch`es.
-///  2. Default-policy locks - `PDFImportConfig` defaults encode ADR 0005 D7 (25 MB /
-///     10 pages / 5 s); flipping a default is a deliberate, test-breaking change.
+/// Locks the public surface of `PassesPDFCore`: every arm the import contract names is reachable,
+/// and the `PDFImportConfig` defaults are pinned to ADR 0005 D7.
 @Suite("PublicApiSurface")
 struct PublicApiSurfaceTests {
 
@@ -25,9 +18,14 @@ struct PublicApiSurfaceTests {
         #expect(PDFImportConfig.defaultRenderTimeoutMs == cfg.renderTimeoutMs)
     }
 
+    @Test func aPreviewIsSharpAcrossAPhoneAndInsideTheRenderCap() {
+        #expect(DocumentPreviewBounds.shortSidePx == 1536)
+        #expect(DocumentPreviewBounds.longSidePx == 2048)
+        #expect(DocumentPreviewBounds.shortSidePx * DocumentPreviewBounds.longSidePx <= 4 * 1024 * 1024)
+    }
+
     @Test func pdfImportConfigDefaultGuardIsNoOp() {
-        // The default guard is the singleton no-op. Exercise every method to confirm
-        // it is wired and silent; the structural lock on shape lives in
+        // The default guard is a silent no-op; its shape is locked in
         // `DocumentTelemetryGuardSurfaceTests`.
         let guard1 = PDFImportConfig().telemetryGuard
         guard1.onImportStarted()
@@ -119,10 +117,7 @@ struct PublicApiSurfaceTests {
         #expect(ConsumerRenderFailure.allCases.count == 4)
     }
 
-    /// Mirrors Android `documentTelemetryGuardEventsAreEnumsAndPrimitivesOnly`: an
-    /// exhaustive behavioural exercise that pins every guard method against an
-    /// enums-and-primitives-only shape. Adding a free-form `String`, `Data`, or `Error`
-    /// parameter to any method below would fail to compile against this fixture.
+    /// Compile-time witness that the sum types stay reachable and `Sendable`.
     @Test func documentTelemetryGuardEventsAreEnumsAndPrimitivesOnly() {
         final class Recorder: @unchecked Sendable {
             var values: [String] = []

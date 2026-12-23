@@ -32,7 +32,7 @@ It offers to keep the code found in a picture along with the picture.
 - Keeping the code is a choice the user can turn off, and with it off no code is saved. It may start on.
 - For every code read from a picture, flagged or not, the kernel's words stand beside the choice: `codeActionWords(_:format:locale:)` for the payload as the decoder read it, the format and the user's locale, `sentence` first and then `quoted`. For a code that is not flagged they name the format and nothing more.
 - The words are whole, in view without interaction or scrolling and spoken with the choice, whenever the code can be saved. The host maps no payload to words of its own, cuts nothing, and clips `quoted` to a box of its own, since marks stacked on a letter are drawn past its line. Where the words do not fit, the code is not offered and the picture can still be saved.
-- `confirmBarcode` hands over what the decoder read, unchecked. Before it offers the code, the host checks that `ScannableCardInputValidator` accepts it and `BarcodeEncoder` draws it, and offers none that fails either.
+- `DocumentImporter.import` offers only a code that `ScannableCardInputValidator` accepts and `BarcodeEncoder` draws. The payload it offers is the decoder's reading, untrimmed, so the host draws none of it as text of its own.
 - The confirm draws no code and no payload text of its own.
 
 ## A format change
@@ -45,7 +45,7 @@ Two saves put nothing to the user again: one that changes neither payload nor fo
 
 A card restored from a wallet file, whose payload the user did not type, is put to the user too. One confirmation that lists every flagged code with its scheme and its bidi-isolated payload, as the validator passed it, qualifies; codes the user does not confirm are not saved.
 
-A restored composite keeps its code without being asked only where the kernel's decoder reads the same code, payload and format, from the document's image. This is the accepted exception (Threat 14).
+A restored composite keeps its code without being asked only where the kernel's decoder reads the same code, payload and format, from the document's image. `DocumentImporter.restore` applies this, comparing the payload byte for byte, and asks neither the validator nor the encoder, so a backup comes back as it was. This is the accepted exception (Threat 14).
 
 ## `BarcodeCreateConfirmSheet`
 
@@ -66,4 +66,4 @@ The sheet meets C4 through `init(payload:format:...)` only: it then shows the se
 - A card's label and payload are limited in UTF-16 units, as on Android. A card saved earlier under a count of characters loads and can be edited, but `createScannableCard` holds it to the limit, a restore included.
 - `BarcodeCreateConfirmSheet` is still here. It takes the payload and its format, and writes out what draws nothing by the same rule as `codeActionWords`.
 - EAN-13 is drawn with 11 white modules on both sides.
-- The importer does not check a decoded code against the card validator or the encoder before `confirmBarcode`, and has no restore entry point. Both checks above are the host's.
+- `restore` compares the payload's bytes, since Swift's `String ==` calls canonically equivalent text equal.
