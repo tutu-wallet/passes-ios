@@ -84,7 +84,7 @@ public enum BarcodeEncoder {
             return .writerRejected(format: format, detail: Detail.nonLatin1Payload)
         }
         guard format == .qr else { return nil }
-        let needsByteMode = payload.contains { !ScannableFormatConstraints.isQrAlphanumericChar($0) }
+        let needsByteMode = !payload.unicodeScalars.allSatisfy(ScannableFormatConstraints.isQrAlphanumeric)
         if needsByteMode, payload.utf8.count > ScannableFormatConstraints.qrByteCeilingEccMByteMode {
             return .payloadTooDense
         }

@@ -42,10 +42,8 @@ public struct DocumentTrustCaption: View {
     /// security-policy edit and the test suite requires them to update
     /// the assertion. Mirror of Android's `TRUST_CAPTION_TEXT` constant.
     ///
-    /// Dual-anchor placement: the caption is composed both inside
-    /// `DocumentsLane` and inside `DocumentView` so neither the
-    /// wallet-list path nor a deep-linked path can bypass it. The
-    /// duplication is deliberate.
+    /// Composed inside both `DocumentsLane` and `DocumentView`, deliberately, so neither the lane
+    /// nor a deep-linked detail can bypass it.
     public static let trustCaptionText: String =
         "User-provided document. This app has not verified the source."
 }

@@ -40,7 +40,8 @@ public struct B3UrlConfirmSheet: View {
             passType: passType,
             title: "Open this link?",
             target: intent.url,
-            hero: intent.registrableDomain,
+            hero: linkSite(intent),
+            noHero: "The site cannot be read from this link",
             source: intent.sourceField,
             confirmCopy: emphasisStyle == .domainHero ? "Open in browser" : "Open link",
             emphasisStyle: emphasisStyle,
@@ -84,6 +85,7 @@ public struct PhoneConfirmSheet: View {
             title: "Call this number?",
             target: intent.phoneNumber,
             hero: phoneHero(intent.phoneNumber),
+            noHero: "The number cannot be read",
             source: intent.sourceField,
             confirmCopy: "Call",
             emphasisStyle: emphasisStyle,
@@ -128,6 +130,7 @@ public struct EmailConfirmSheet: View {
             title: "Send an email?",
             target: intent.emailAddress,
             hero: emailHostHero(intent.emailAddress),
+            noHero: "The domain cannot be read from this address",
             source: intent.sourceField,
             confirmCopy: "Compose",
             emphasisStyle: emphasisStyle,
@@ -148,11 +151,18 @@ internal func phoneHero(_ phone: String) -> String {
     return collapsed
 }
 
-internal func emailHostHero(_ email: String) -> String {
-    guard let at = email.firstIndex(of: "@") else { return email }
-    let after = email.index(after: at)
-    if after >= email.endIndex { return email }
-    return String(email[after...])
+/// The headline of a link sheet, or nil where no site is read; never the link itself.
+internal func linkSite(_ intent: B3UrlIntent) -> String? {
+    if let given = intent.registrableDomain, !given.isEmpty { return given }
+    return FieldLinkScanner.registrableDomainOf(intent.url)
+}
+
+internal func emailHostHero(_ email: String) -> String? {
+    let scalars = email.unicodeScalars
+    guard let at = scalars.firstIndex(of: "@") else { return nil }
+    let after = scalars.index(after: at)
+    if after >= scalars.endIndex { return nil }
+    return String(String.UnicodeScalarView(scalars[after...]))
 }
 
 private struct SecuritySheet: View {
@@ -161,6 +171,7 @@ private struct SecuritySheet: View {
     let title: String
     let target: String
     let hero: String?
+    let noHero: String
     let source: SourceField
     let confirmCopy: String
     let emphasisStyle: B3EmphasisStyle
@@ -191,7 +202,8 @@ private struct SecuritySheet: View {
                 DomainHeroLayout(
                     emphasis: emphasis,
                     target: target,
-                    hero: hero ?? target,
+                    hero: hero.map(isolated),
+                    noHero: noHero,
                     source: source,
                     confirmCopy: confirmCopy,
                     kind: kind,
@@ -212,6 +224,40 @@ private struct SecuritySheet: View {
     }
 }
 
+/// The sheet's words over its buttons. Where they do not fit, the words scroll and the buttons stay.
+private struct SheetColumn<Words: View, Actions: View>: View {
+    let words: Words
+    let actions: Actions
+
+    init(@ViewBuilder words: () -> Words, @ViewBuilder actions: () -> Actions) {
+        self.words = words()
+        self.actions = actions()
+    }
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            VStack(alignment: .leading, spacing: 12) {
+                stacked
+                actions
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                ScrollView { stacked }
+                actions
+            }
+        }
+    }
+
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: 12) { words }
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+extension View {
+    /// Wrapped to as many lines as it takes, never cut with an ellipsis.
+    fileprivate func whole() -> some View { fixedSize(horizontal: false, vertical: true) }
+}
+
 private struct ContainerLayout: View {
     let emphasis: SecuritySheetStyle?
     let title: String
@@ -225,18 +271,24 @@ private struct ContainerLayout: View {
     let onDismiss: () -> Void
 
     var body: some View {
+        SheetColumn {
+            words
+        } actions: {
+            actions
+        }
+    }
+
+    @ViewBuilder
+    private var words: some View {
         Text(title)
             .font(.title2)
             .foregroundColor((emphasis?.bodyForeground ?? ArgbColor(argb: 0xFF202020)).swiftUIColor)
-        Text(
-            isolated(source.organizationName) + (source.fieldLabel.map { " — \(isolated($0))" } ?? "")
-        )
-        .font(.caption)
-        .foregroundColor((emphasis?.bodyForeground ?? ArgbColor(argb: 0xFF202020)).swiftUIColor)
+            .whole()
         VStack(alignment: .leading, spacing: 4) {
             Text(isolated(target))
                 .font(.body)
                 .foregroundColor((emphasis?.emphasisForeground ?? ArgbColor(argb: 0xFF000000)).swiftUIColor)
+                .whole()
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -244,6 +296,17 @@ private struct ContainerLayout: View {
             RoundedRectangle(cornerRadius: 12)
                 .fill((emphasis?.emphasisBackground ?? ArgbColor(argb: 0xFFEFEFEF)).swiftUIColor)
         )
+        .clipped()
+        // After the target, so no text of the pass can push it out of view.
+        Text(
+            isolated(source.organizationName) + (source.fieldLabel.map { " — \(isolated($0))" } ?? "")
+        )
+        .font(.caption)
+        .foregroundColor((emphasis?.bodyForeground ?? ArgbColor(argb: 0xFF202020)).swiftUIColor)
+        .whole()
+    }
+
+    private var actions: some View {
         HStack(spacing: 12) {
             Spacer()
             Button("Cancel") {
@@ -268,7 +331,8 @@ private struct ContainerLayout: View {
 private struct DomainHeroLayout: View {
     let emphasis: SecuritySheetStyle?
     let target: String
-    let hero: String
+    let hero: String?
+    let noHero: String
     let source: SourceField
     let confirmCopy: String
     let kind: SecurityIntentKind
@@ -278,9 +342,19 @@ private struct DomainHeroLayout: View {
     let onDismiss: () -> Void
 
     var body: some View {
+        SheetColumn {
+            words
+        } actions: {
+            actions
+        }
+    }
+
+    private var muted: Color { (emphasis?.mutedForeground ?? ArgbColor(argb: 0xFFC4C7C5)).swiftUIColor }
+
+    @ViewBuilder
+    private var words: some View {
         let body = (emphasis?.bodyForeground ?? ArgbColor(argb: 0xFF202020)).swiftUIColor
         let eyebrow = (emphasis?.eyebrowForeground ?? ArgbColor(argb: 0xFF73777F)).swiftUIColor
-        let muted = (emphasis?.mutedForeground ?? ArgbColor(argb: 0xFFC4C7C5)).swiftUIColor
         let eyebrowCopy: String = {
             switch kind {
             case .url: return "LEAVING THIS APP"
@@ -291,15 +365,24 @@ private struct DomainHeroLayout: View {
         Text(eyebrowCopy)
             .font(.subheadline.weight(.semibold))
             .foregroundColor(eyebrow)
-        Text(isolated(hero))
+        Text(hero ?? noHero)
             .font(.title2.weight(.semibold))
             .foregroundColor(body)
+            .whole()
         Text(isolated(target))
             .font(.caption.monospaced())
-            .foregroundColor(muted)
+            // With no headline of its own, the target alone says where this goes.
+            .foregroundColor(hero == nil ? body : muted)
+            .whole()
+            .clipped()
         provenanceText(source: source, bodyColor: body, dimColor: muted)
             .font(.caption)
             .foregroundColor(muted)
+            .whole()
+    }
+
+    @ViewBuilder
+    private var actions: some View {
         Rectangle()
             .fill(muted)
             .frame(height: 1)

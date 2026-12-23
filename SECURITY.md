@@ -89,7 +89,7 @@ Implementations of the public protocols in this package MUST uphold:
 
 The kernel draws what it is asked to; these obligations stay with the host, because the
 kernel cannot see what a host draws around it. The reasoning is in the passes-android
-[scannable card threat model](https://github.com/tutu-wallet/passes-android/blob/af4bdd6/docs/SCANNABLE_CARD_THREAT_MODEL.md)
+[scannable card threat model](https://github.com/tutu-wallet/passes-android/blob/1b11120/docs/SCANNABLE_CARD_THREAT_MODEL.md)
 (C1, C2 and the concessions under them, and Threat 4). What follows summarises it; the
 bounds set there apply in full, with the tests a host owes. `docs/adr/passes-ui-6.md` and
 `docs/adr/passes-ui-7.md` restate those for a list and for colour, and say where iOS is stricter.
@@ -155,8 +155,25 @@ bounds set there apply in full, with the tests a host owes. `docs/adr/passes-ui-
 - **Where a code shows, draw no payload text of your own.** `ScannableCodePanel` and
   `ScannableCardScreen` read the payload back verbatim, inside bidi isolates. A host that
   shows a code draws no payload text beside it, even with `showReadback` off. This includes the
-  confirmation that shows a code decoded from an image. The two exceptions are the edit form
-  and the kernel's `BarcodeCreateConfirmSheet`, which isolates what it shows.
+  photo confirm that offers a code decoded from an image, where the words beside the offer are
+  the kernel's (`codeActionWords`). Two surfaces are not meant: a code form, whose text is the
+  payload the user edits or checks, and a confirmation that lists a restore's codes, each
+  payload inside isolates.
+- **An actionable code is in front of the user before it is saved (C4).**
+  `QrPayloadKind.requiresCreateConfirmation(format:)` flags the codes and decides alone; a
+  pass's own barcode is outside the rule. A flagged code is saved only from a surface that has
+  put it in front of the user:
+  - a code form, where the whole payload stands as text and has all been on screen;
+  - a photo confirm, where the `codeActionWords` of every code read from a picture, flagged or
+    not, stand beside a choice the user can turn off;
+  - a format change, where the kernel's readback in the new format is on screen;
+  - a restore, where one confirmation lists each flagged code with its scheme and isolated
+    payload.
+
+  On every surface only the save control saves, it saves the payload and format shown, and
+  nothing the host writes says what the code does or vouches for it.
+  `BarcodeCreateConfirmSheet` meets C4 through `init(payload:format:...)` only. All the bounds
+  in [`docs/adr/passes-ui-8.md`](docs/adr/passes-ui-8.md) apply.
 - **Give the code panel a bounded width and no height bound, in a vertical scroll.** A height
   bound cuts the readback, and a tighter one shrinks the code.
 - **Known residual: `PassFront` does not clip its content to its shape.** Marks stacked in a

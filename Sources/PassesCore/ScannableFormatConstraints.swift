@@ -51,7 +51,7 @@ enum ScannableFormatConstraints {
         case .code39:
             return code39Allowed.contains(char)
         case .ean13, .upcA:
-            return ("0"..."9").contains(char)
+            return char.asciiValue.map { (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) } ?? false
         // QR: any character (UTF-8 auto-detection holds, ios-pjs.20 posture).
         case .qr:
             return true
@@ -135,16 +135,15 @@ enum ScannableFormatConstraints {
     /// mode, where capacity is much larger than byte mode. The encoder uses this membership
     /// test to decide whether the byte-mode pre-check is even applicable.
     static func isQrAlphanumericChar(_ char: Character) -> Bool {
-        qrAlphanumeric.contains(char)
+        char.unicodeScalars.count == 1 && char.unicodeScalars.allSatisfy(isQrAlphanumeric)
     }
 
-    private static let qrAlphanumeric: Set<Character> = {
-        var set: Set<Character> = []
-        for c in "0123456789" { set.insert(c) }
-        for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" { set.insert(c) }
-        for c in [" ", "$", "%", "*", "+", "-", ".", "/", ":"] as [Character] { set.insert(c) }
-        return set
-    }()
+    static func isQrAlphanumeric(_ scalar: Unicode.Scalar) -> Bool {
+        qrAlphanumeric.contains(scalar)
+    }
+
+    private static let qrAlphanumeric = Set(
+        "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:".unicodeScalars)
 
     private static let code128Max = 80
     private static let code39Max = 80

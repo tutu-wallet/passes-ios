@@ -51,12 +51,12 @@ struct ScannableCardFaceTintTests {
         }
     }
 
-    @Test func codePanelStaysLiterallyWhiteWithItsQuietZone() {
+    @Test func codePanelStaysLiterallyWhiteWithItsPadding() {
         // The scannability contract (see `scanCodePanel`'s doc): rerouting the
         // panel off this constant, or letting a tint reach it, is amending the
         // contract rather than refactoring it.
         #expect(ScannableCardScreen.scanCodePanel == Color.white)
-        #expect(ScannableCardScreen.codeQuietZone == 16)
+        #expect(ScannableCardScreen.codePadding == 16)
     }
 
     // WCAG math, local to the test so the pin cannot share a bug with the

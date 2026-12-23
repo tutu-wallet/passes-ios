@@ -11,7 +11,8 @@ import Foundation
 ///
 /// Fail-fast: returns the first violation found. Label trimmed first (a whitespace-only
 /// label is empty for users), then payload (trim, empty, bidi/control, length, charset,
-/// structural). Both trimmed values land on the resulting `ScannableCard`.
+/// structural). Both trimmed values land on the resulting `ScannableCard`. Lengths are
+/// UTF-16 code units, as on Android.
 public enum ScannableCardInputValidator {
     /// Display-friendly cap. Long enough for any realistic card name, short enough to render.
     public static let maxLabelLength: Int = 64
@@ -26,6 +27,35 @@ public enum ScannableCardInputValidator {
             decodeOnly: ScannableFormatConstraints.decodeOnly)
     }
 
+    /// `validate` for a card already in storage, with lengths counted in `Character`s as they were
+    /// when it was saved, so that no stored card stops loading.
+    package static func revalidateStored(
+        input: ScannableCardCreateInput,
+        id: ScannableCardId,
+        createdAt: PassInstant
+    ) -> ScannableCardCreateResult {
+        validate(
+            input: input, id: id, createdAt: createdAt,
+            decodeOnly: ScannableFormatConstraints.decodeOnly, labelLength: \.count, payloadLength: \.count)
+    }
+
+    /// `validate` for an edit of `stored`: a field left as it was keeps the count it was saved
+    /// under, and a changed one meets the caps.
+    package static func validate(
+        edit input: ScannableCardCreateInput,
+        of stored: ScannableCard,
+        id: ScannableCardId,
+        createdAt: PassInstant
+    ) -> ScannableCardCreateResult {
+        func length(since old: String) -> (String) -> Int {
+            { $0.utf8.elementsEqual(old.utf8) ? $0.count : $0.utf16.count }
+        }
+        return validate(
+            input: input, id: id, createdAt: createdAt,
+            decodeOnly: ScannableFormatConstraints.decodeOnly,
+            labelLength: length(since: stored.label), payloadLength: length(since: stored.payload))
+    }
+
     /// Test seam: `decodeOnly` is injectable so the refusal mechanism stays testable
     /// while the production set is empty (Android's "the decode-refusal test must not go
     /// vacuous when the filtered set empties" rule).
@@ -33,7 +63,9 @@ public enum ScannableCardInputValidator {
         input: ScannableCardCreateInput,
         id: ScannableCardId,
         createdAt: PassInstant,
-        decodeOnly: Set<ScannableFormat>
+        decodeOnly: Set<ScannableFormat>,
+        labelLength: (String) -> Int = \.utf16.count,
+        payloadLength: (String) -> Int = \.utf16.count
     ) -> ScannableCardCreateResult {
         // Decode-only formats are refused before the field checks: the format is unusable
         // regardless of what was typed (wpass-pl7.1 lesson). Storage rehydrates rows
@@ -43,12 +75,12 @@ public enum ScannableCardInputValidator {
             return .unsupportedFormat(format: input.format)
         }
         let trimmedLabel = input.label.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let rejection = validateLabel(trimmedLabel) {
+        if let rejection = validateLabel(trimmedLabel, labelLength) {
             return .invalidLabel(reason: rejection)
         }
 
         let trimmedPayload = input.payload.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let rejection = validatePayload(trimmedPayload, format: input.format) {
+        if let rejection = validatePayload(trimmedPayload, format: input.format, payloadLength) {
             return .invalidPayload(reason: rejection)
         }
 
@@ -63,7 +95,9 @@ public enum ScannableCardInputValidator {
         )
     }
 
-    private static func validateLabel(_ label: String) -> LabelRejection? {
+    private static func validateLabel(
+        _ label: String, _ length: (String) -> Int
+    ) -> LabelRejection? {
         if label.isEmpty { return .empty }
         // Bidi/control check before length so a 200-char string of bidi marks reports the
         // hazardous content, not just its size.
@@ -71,15 +105,16 @@ public enum ScannableCardInputValidator {
             if isFormatChar(scalar) { return .containsBidiChar }
             if isControlChar(scalar) { return .containsControlChar }
         }
-        if label.count > maxLabelLength {
-            return .tooLong(actual: label.count, max: maxLabelLength)
+        if length(label) > maxLabelLength {
+            return .tooLong(actual: length(label), max: maxLabelLength)
         }
         return nil
     }
 
     private static func validatePayload(
         _ payload: String,
-        format: ScannableFormat
+        format: ScannableFormat,
+        _ length: (String) -> Int
     ) -> PayloadRejection? {
         if payload.isEmpty { return .empty }
         // Bidi/control check before length/charset so the error tells the user "your input
@@ -93,13 +128,13 @@ public enum ScannableCardInputValidator {
         // tooLong and wrongLength for the same logical mistake. Variable-length symbologies
         // use the soft cap and emit tooLong.
         if let required = ScannableFormatConstraints.requiredLength(format) {
-            if payload.count != required {
-                return .wrongLength(actual: payload.count, required: required, format: format)
+            if length(payload) != required {
+                return .wrongLength(actual: length(payload), required: required, format: format)
             }
         } else {
             let max = ScannableFormatConstraints.maxPayloadLength(format)
-            if payload.count > max {
-                return .tooLong(actual: payload.count, max: max)
+            if length(payload) > max {
+                return .tooLong(actual: length(payload), max: max)
             }
         }
         for char in payload where !ScannableFormatConstraints.isAllowedChar(format: format, char: char) {

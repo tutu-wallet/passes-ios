@@ -284,11 +284,11 @@ public final class GrdbPassRepository: PassRepository, @unchecked Sendable {
     ) async -> StorageResult<Void> {
         guard ensureOpen() else { return .failure(error: .databaseLocked) }
         let now = clock()
-        // The same approval gate as create, run before the row lookup — an invalid input
-        // on an unknown id surfaces as .scannableCardRejected, and a rejected edit cannot
-        // turn a rendering card into a blank one.
+        // The approval gate of create, so an edit cannot turn a card that draws into a blank one.
+        // The stored card is read first: an unchanged field keeps the count it was saved under.
+        let stored = (try? await dbQueue.read { try GrdbScannableCardStore.load(id: id, $0) }) ?? nil
         let validated: ScannableCard
-        switch approveScannableCard(input: input, nowEpochMs: now) {
+        switch approveScannableCard(input: input, nowEpochMs: now, editing: stored) {
         case .success(let approved): validated = approved
         case .failure(let error): return .failure(error: error)
         }
@@ -347,13 +347,13 @@ public final class GrdbPassRepository: PassRepository, @unchecked Sendable {
     /// placeholder: the validator does not read it; storage mints the real id at insert
     /// and preserves it across an update.
     private func approveScannableCard(
-        input: ScannableCardCreateInput, nowEpochMs: Int64
+        input: ScannableCardCreateInput, nowEpochMs: Int64, editing stored: ScannableCard? = nil
     ) -> StorageResult<ScannableCard> {
-        let validation = ScannableCardInputValidator.validate(
-            input: input,
-            id: ScannableCardId("0"),
-            createdAt: PassInstant(epochMillis: nowEpochMs)
-        )
+        let id = ScannableCardId("0")
+        let createdAt = PassInstant(epochMillis: nowEpochMs)
+        let validation =
+            stored.map { ScannableCardInputValidator.validate(edit: input, of: $0, id: id, createdAt: createdAt) }
+            ?? ScannableCardInputValidator.validate(input: input, id: id, createdAt: createdAt)
         // Only an approved card is worth an encode; every other arm passes through
         // untouched to the single mapping below.
         let approval: ScannableCardCreateResult

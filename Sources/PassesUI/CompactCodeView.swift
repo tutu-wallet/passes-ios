@@ -2,51 +2,12 @@ import PassesCore
 import PassesUICore
 import SwiftUI
 
-/// Row-scale code render for wallet-list card faces (ipass-65p.1; consumer epic
-/// ios-te9). Where `ScannableCardView` enforces gate-distance minimum sizes for
-/// the detail surface, this surface renders the same `(payload, format)` pair
-/// compactly, for a host that chooses to show a scannable's ACTUAL code at list
-/// scale (a ~66 pt QR tile, or a full-width 1D band), usable at a reader
-/// straight from the list. Walt no longer does — see the dormant-concession
-/// note under Trust posture below.
+/// A `(payload, format)` code at the caller's size: a small preview off a list, or a code form's own
+/// code at full width. Never on a list item; `SECURITY.md`, "What a host must do", bounds both uses.
 ///
-/// The blessed-path guarantees, so consumers do not hand-roll them per card face:
-///
-///  - **White backing, both themes.** The backing is literally `Color.white`,
-///    never a theme surface token, so the code scans in dark mode (spec board:
-///    "barcode tiles/thumbnails stay light"). Consumers clip the outer shape;
-///    the backing itself is not optional.
-///  - **Quiet zones.** The fixed white inner padding guarantees a visible quiet
-///    zone even when the consumer's tile hugs the code.
-///  - **Sharp modules.** Nearest-neighbor upscale (`interpolation(.none)`),
-///    matching `ScannableCardView`. QR paints aspect-fit (square, no
-///    distortion); Code 128 fills the padded bounds because its raster is one
-///    module tall and carries no data on the vertical axis.
-///
-/// Sizing is the caller's: frame the view externally (the small minimum floor
-/// only guards against a collapsed, unscannable render). Encoder failures
-/// render as a same-sized white tile with a
-/// VoiceOver-readable "Barcode failed to render" label instead of throwing or
-/// painting the detail surfaces' grey placeholder: a list face must never show
-/// a grey blob that could be mistaken for a real code. Encoding runs in body,
-/// the same trade `BarcodeView` and `ScannableCardView` make; a consumer
-/// observing jank on pathological lists owns the async wrapping.
-///
-/// ## Trust posture
-///
-/// This is mechanism, not chrome: no label, no eyebrow, no trust caption, no
-/// signature affordance can be composed here. The C1/C2 list-surface
-/// distinctions (class eyebrow, class-tinted card surface — see
-/// `SCANNABLE_CARD_THREAT_MODEL.md` and `docs/adr/passes-ui-7.md`, which
-/// records this concession as dormant) stay on the consumer's card, and kernel
-/// trust captions stay on detail surfaces. C5 posture is unchanged: this path
-/// only re-renders through the kernel's encoder-only `BarcodeRenderer`; it
-/// adds no decode surface.
-/// `contentDescription` exists because the code is usually the card face's
-/// dominant visual: the consumer passes its merged card description (or nil
-/// when a parent element already carries it).
-///
-/// Mirror of Android's `is.walt.passes.ui.CompactCodeView` (wpass-tjc.2).
+/// The code stands on literal white with its symbology's quiet zone at any size, with no label or
+/// caption. A code that cannot be encoded draws a blank tile described as a failure.
+/// `contentDescription` is the caller's, or nil where a parent element carries it.
 public struct CompactCodeView: View {
     let payload: String
     let format: ScannableFormat
@@ -64,7 +25,7 @@ public struct CompactCodeView: View {
             compactCodeBacking
             if let cgImage = CompactCodeView.renderImage(payload: payload, format: format) {
                 codeImage(cgImage)
-                    .padding(quietZonePadding)
+                    .padding(framePadding)
             } else {
                 // Same-sized failure tile; silent blank rectangles are the worst
                 // a11y failure mode. Wording matches ScannableCardView's placeholder.
@@ -90,16 +51,15 @@ public struct CompactCodeView: View {
         .modifier(CompactCodeAccessibility(contentDescription: contentDescription))
     }
 
-    /// Encoder entry for the compact path. Unlike the detail surfaces, an
-    /// encode failure returns nil (failure tile), never the grey placeholder —
-    /// internal so tests pin the routing. All formats route through
-    /// `PassesCore.BarcodeEncoder` (ADR `passes-ui-2`, revised).
+    /// The raster with its quiet zone. An encode failure returns nil (failure tile), never the
+    /// detail surfaces' grey placeholder; internal so tests pin the routing.
     internal static func renderImage(payload: String, format: ScannableFormat) -> CGImage? {
         switch BarcodeEncoder.encode(payload: payload, format: format) {
         case .success(.image(let image)):
-            return image
+            return addingQuietZone(to: image, format: format)
         case .success(.matrix(let matrix)):
             return BarcodeRenderer.cgImage(matrix: matrix)
+                .flatMap { addingQuietZone(to: $0, format: format) }
         case .failure:
             return nil
         }
@@ -131,19 +91,14 @@ private struct CompactCodeAccessibility: ViewModifier {
     }
 }
 
-/// Literally white, never a theme surface token — the dark-mode scannability
-/// guarantee. Internal (not private) so the smoke test pins the value;
-/// rerouting the backing off this constant is amending the blessed-path
-/// contract, not a refactor.
+/// Literally white, never a theme surface token, so the code scans in dark mode.
 internal let compactCodeBacking: Color = .white
 
-private let quietZonePadding: CGFloat = 8
+private let framePadding: CGFloat = 8
 
 extension ScannableFormat {
-    /// Row-scale floors, deliberately below `ScannableCardView`'s gate-distance
-    /// minimums: they only prevent a degenerate collapsed render when the
-    /// caller forgets to size the tile, not a scannability promise at
-    /// arbitrary sizes.
+    /// Floors far below `ScannableCardView`'s gate-distance minimums: they only stop a collapsed
+    /// render when the caller forgets to size the tile.
     internal var compactMinSize: (CGFloat, CGFloat) {
         switch self {
         case .qr, .aztec: return (48, 48)

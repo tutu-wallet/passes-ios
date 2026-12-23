@@ -93,6 +93,68 @@ struct GrdbScannableCardStoreTests {
         #expect(format == .ean13)
     }
 
+    // Written to the table as an earlier version would have, past what a save now accepts.
+    @Test func aCardStoredOverTheCapStillLoadsAndDraws() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).db")
+        let queue = try GrdbDatabaseFactory.open(at: url)
+        let label = String(repeating: "\u{1F600}", count: 64)
+        let id = try await queue.write { db in
+            try GrdbScannableCardStore.insert(
+                payload: "stored", format: .qr, label: label, nowEpochMs: 1, db)
+        }
+        let repo = try GrdbPassRepository(dbQueue: queue, clock: { 1 })
+        guard case .success(let card) = await repo.loadScannableCard(id: id) else {
+            Issue.record("expected the card")
+            return
+        }
+        #expect(card.label == label)
+        if case .failure = BarcodeEncoder.encode(payload: card.payload, format: .qr) {
+            Issue.record("expected a code")
+        }
+    }
+
+    @Test func aCardStoredOverTheCapCanBeRenamedAndReformatted() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).db")
+        let queue = try GrdbDatabaseFactory.open(at: url)
+        let long = String(repeating: "\u{1F600}", count: 40)
+        let id = try await queue.write { db in
+            try GrdbScannableCardStore.insert(payload: "stored", format: .qr, label: long, nowEpochMs: 1, db)
+        }
+        let repo = try GrdbPassRepository(dbQueue: queue, clock: { 1 })
+        func update(_ payload: String, _ format: ScannableFormat, _ label: String) async -> Bool {
+            let input = ScannableCardCreateInput(payload: payload, format: format, label: label)
+            if case .success = await repo.updateScannableCard(id: id, input: input) { return true }
+            return false
+        }
+        // Label unchanged over the cap: the format may change.
+        #expect(await update("stored", .aztec, long))
+        // A changed label meets the cap, and a shorter one is taken.
+        #expect(await update("stored", .aztec, long + "a") == false)
+        #expect(await update("stored", .aztec, "renamed"))
+        // Once shortened, the old label is a change like any other.
+        #expect(await update("stored", .aztec, long) == false)
+        let new = ScannableCardCreateInput(payload: "stored", format: .qr, label: long)
+        if case .success = await repo.createScannableCard(input: new) {
+            Issue.record("a new card meets the cap")
+        }
+    }
+
+    @Test func aPayloadStoredOverTheCapSurvivesARename() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).db")
+        let queue = try GrdbDatabaseFactory.open(at: url)
+        // 2,000 `Character`s and 2,100 UTF-16 units, within what a QR holds.
+        let long = String(repeating: "a", count: 1900) + String(repeating: "e\u{0301}", count: 100)
+        let id = try await queue.write { db in
+            try GrdbScannableCardStore.insert(payload: long, format: .qr, label: "old", nowEpochMs: 1, db)
+        }
+        let repo = try GrdbPassRepository(dbQueue: queue, clock: { 1 })
+        let input = ScannableCardCreateInput(payload: long, format: .qr, label: "new")
+        guard case .success = await repo.updateScannableCard(id: id, input: input) else {
+            Issue.record("expected the rename")
+            return
+        }
+    }
+
     @Test func deleteRemovesCardAndAbsentIdIsIntegrityViolation() async throws {
         let repo = try makeRepository()
         guard

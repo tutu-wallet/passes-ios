@@ -76,6 +76,11 @@ struct SignatureStatusWordsTests {
         }
     }
 
+    @Test func theLanguageEndsAtTheFirstSeparator() {
+        let table = ["xx": Self.otherWords, "en": englishSignatureWords]
+        #expect(signatureWords(for: PassLocale("xx-\u{0301}YY"), in: table) == Self.otherWords)
+    }
+
     @Test func aLanguageMissingFromTheTableGetsEnglishAndNeverAnotherLanguage() {
         let table = ["xx": Self.otherWords, "en": englishSignatureWords]
         // Compared exactly, as passes-core compares a pass's own locales: no case folding, no trim.

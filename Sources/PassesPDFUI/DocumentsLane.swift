@@ -1,16 +1,11 @@
 import PassesPDFCore
 import SwiftUI
 
-/// The Documents lane that sits below the passes list on the wallet root
-/// screen. The lane renders nothing when `documents` is empty — there is
-/// no empty-state placeholder, because absence-of-PDFs is not a state
-/// worth chrome.
+/// A lane of documents, not a list of a host's own (`docs/adr/passes-ui-6.md`). It renders nothing
+/// when `documents` is empty.
 ///
-/// The lane has a "Documents" header followed immediately by the
-/// non-suppressible `DocumentTrustCaption`. Composing the caption inside
-/// the lane means the user sees the trust signal before any tile and
-/// cannot scroll past it. There is no caller-supplied flag to omit the
-/// caption.
+/// The "Documents" header is followed at once by `DocumentTrustCaption`, so the user sees it before
+/// any tile. There is no flag to omit the caption.
 ///
 /// Mirror of Android's `DocumentsLane`.
 public struct DocumentsLane: View {

@@ -1,4 +1,5 @@
 import Foundation
+import PassesCore
 
 /// Detects URLs, phone numbers, and email addresses in pass back-field values.
 /// Returns `LinkSpan` entries with their indexes into the original string so
@@ -114,7 +115,25 @@ public enum FieldLinkScanner {
                 )
             }
 
-        return (urls + emails + phones).sorted { $0.start < $1.start }
+        // A link's ends fall between `Character`s, so what is underlined is exactly what opens.
+        // The others still claimed their ranges above.
+        let found = urls + emails + phones
+        if found.isEmpty { return [] }
+        let boundaries = characterBoundaries(fieldValue)
+        return found.filter { boundaries[$0.start] && boundaries[$0.endExclusive] }
+            .sorted { $0.start < $1.start }
+    }
+
+    /// Which UTF-16 offsets of `text` fall between two `Character`s, its ends included.
+    private static func characterBoundaries(_ text: String) -> [Bool] {
+        var boundaries = [Bool](repeating: false, count: text.utf16.count + 1)
+        var offset = 0
+        boundaries[0] = true
+        for character in text {
+            offset += character.utf16.count
+            boundaries[offset] = true
+        }
+        return boundaries
     }
 
     /// True if `s` contains any Unicode Cf (Format) or Cc (Control) scalar, or a
@@ -141,6 +160,21 @@ public enum FieldLinkScanner {
         return pendingCarriageReturn
     }
 
+    /// `s` with each scalar that is `hidden` written out as `[U+202E]`, so none acts and none hides.
+    static func spellOutHazards(_ s: String, hidden: (Unicode.Scalar) -> Bool) -> String {
+        var out = String.UnicodeScalarView()
+        for scalar in s.unicodeScalars {
+            if hidden(scalar) {
+                let hex = String(scalar.value, radix: 16, uppercase: true)
+                let pad = String(repeating: "0", count: max(0, 4 - hex.count))
+                for written in "[U+\(pad)\(hex)]".unicodeScalars { out.append(written) }
+            } else {
+                out.append(scalar)
+            }
+        }
+        return String(out)
+    }
+
     private static func isHazard(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.properties.generalCategory {
         case .format, .control, .lineSeparator, .paragraphSeparator: return true
@@ -148,41 +182,16 @@ public enum FieldLinkScanner {
         }
     }
 
-    /// Best-effort PSL-free registrable-domain extraction. Strips scheme,
-    /// authority slice, userinfo, port, and a leading `www`/`m`/`mb`/`mobile`
-    /// label (only when 3+ labels remain so `m.com` stays `m.com`).
+    /// Best-effort PSL-free registrable domain of an `http` or `https` link: the host `UriHost`
+    /// reads, lowercased, without a trailing `.`, and without a leading `www`/`m`/`mb`/`mobile`
+    /// label where 3+ labels remain (`m.com` stays `m.com`). Nil where no host is read.
     public static func registrableDomainOf(_ url: String) -> String? {
-        var stripped = url
-        if stripped.hasPrefix("https://") {
-            stripped.removeFirst("https://".count)
-        } else if stripped.hasPrefix("http://") {
-            stripped.removeFirst("http://".count)
-        } else {
-            return nil
-        }
-        let authorityEnd = stripped.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" })
-        let authority = authorityEnd.map { String(stripped[..<$0]) } ?? stripped
-        if authority.isEmpty { return nil }
-        let afterUserinfo: String = {
-            if let at = authority.lastIndex(of: "@") {
-                return String(authority[authority.index(after: at)...])
-            }
-            return authority
-        }()
-        let hostAndPort: String = {
-            if afterUserinfo.hasPrefix("[") {
-                if let close = afterUserinfo.firstIndex(of: "]") {
-                    return String(afterUserinfo[...close])
-                }
-                return ""
-            }
-            if let colon = afterUserinfo.firstIndex(of: ":") {
-                return String(afterUserinfo[..<colon])
-            }
-            return afterUserinfo
-        }()
-        if hostAndPort.isEmpty { return nil }
-        var host = hostAndPort.lowercased()
+        let link = url[...].unicodeScalars
+        guard link.starts(with: "https://".unicodeScalars) || link.starts(with: "http://".unicodeScalars),
+            let read = UriHost.of(link: link)
+        else { return nil }
+        // A host `UriHost` returns is ASCII.
+        var host = read.lowercased()
         while host.hasSuffix(".") { host.removeLast() }
         if host.isEmpty { return nil }
         let labels = host.split(separator: ".").map(String.init)
