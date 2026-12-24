@@ -124,9 +124,14 @@ struct CMSSignatureAlgorithmNormalizerTests {
         #expect(normalizeCMSSignatureAlgorithm(reversed) == signed)
     }
 
-    private func rsaChain() throws -> (root: SignatureTestSupport.Issued, leaf: SignatureTestSupport.Issued) {
+    // One chain for the suite: making RSA keys is most of its time.
+    private static let sharedRSAChain = Result {
         let root = try SignatureTestSupport.makeRSARoot(commonName: "RSA Root")
-        return (root, try SignatureTestSupport.makeRSALeaf(commonName: "RSA Leaf", issuer: root))
+        return (root: root, leaf: try SignatureTestSupport.makeRSALeaf(commonName: "RSA Leaf", issuer: root))
+    }
+
+    private func rsaChain() throws -> (root: SignatureTestSupport.Issued, leaf: SignatureTestSupport.Issued) {
+        try Self.sharedRSAChain.get()
     }
 
     private func verify(

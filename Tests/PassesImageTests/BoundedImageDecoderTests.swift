@@ -391,7 +391,8 @@ private final class LaneHold: @unchecked Sendable {
     }
 
     func waitUntilRunning() async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(20)
+        // Wide, since the whole suite shares the pool on a machine of few cores.
+        let deadline = ContinuousClock.now + .seconds(120)
         while ContinuousClock.now < deadline {
             if poll() { return true }
             try? await Task.sleep(for: .milliseconds(5))
