@@ -75,7 +75,24 @@ struct SecureDeleteTests {
         try await withTempDatabase { url in
             let repo = try GrdbPassRepository(dbQueue: GrdbDatabaseFactory.open(at: url))
             let insert = DocumentInsert.image(
-                label: "Doc", bytes: Self.blob, thumbnailBytes: Self.blob, format: .png, widthPx: 1, heightPx: 1)
+                label: "Doc", bytes: Self.blob, thumbnailBytes: Self.blob, format: .png, widthPx: 1, heightPx: 1,
+                listThumbnail: nil)
+            guard case .success(let id) = await repo.insertDocument(insert) else {
+                Issue.record("insert failed")
+                return
+            }
+            #expect(try fileHoldsMark(url))
+            _ = await repo.deleteDocument(id: id)
+            #expect(try !fileHoldsMark(url))
+        }
+    }
+
+    @Test func deletedDocumentLeavesNoListThumbnailBytes() async throws {
+        try await withTempDatabase { url in
+            let repo = try GrdbPassRepository(dbQueue: GrdbDatabaseFactory.open(at: url))
+            let insert = DocumentInsert.image(
+                label: "Doc", bytes: Data([1]), thumbnailBytes: Data([2]), format: .png, widthPx: 700, heightPx: 1,
+                listThumbnail: DocumentPageRasterBlob(bytes: Self.blob, widthPx: 600, heightPx: 1))
             guard case .success(let id) = await repo.insertDocument(insert) else {
                 Issue.record("insert failed")
                 return
@@ -91,6 +108,7 @@ struct SecureDeleteTests {
         _ = try GrdbDatabaseFactory.open(at: url).close()
         let earlier = try DatabaseQueue(path: url.path)
         try await earlier.write { db in
+            try db.execute(sql: "DROP TABLE document_list_thumbnails")
             try db.execute(sql: "DROP TABLE pass_localized_images")
             if version < 9 { try db.execute(sql: "DROP TABLE pass_archives") }
             try db.execute(

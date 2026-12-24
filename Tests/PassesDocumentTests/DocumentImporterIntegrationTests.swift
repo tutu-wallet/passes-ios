@@ -8,6 +8,13 @@ import Testing
 import UniformTypeIdentifiers
 
 @testable import PassesDocument
+@testable import PassesImage
+
+/// Lanes of its own: a full shared bank refuses at once, and these tests run beside others that decode.
+func decoderWithOwnLanes() -> any BoundedImageDecoder {
+    DefaultBoundedImageDecoder(
+        config: ImageDecodeConfig(decodeTimeout: generousDecodeBudget), lanes: ImageDecodeLanes(lanes: 1))
+}
 
 /// These assert what the importer reads, not how fast; a cold Vision start on CI
 /// can outrun the production 5 s budget.
@@ -22,7 +29,8 @@ struct DocumentImporterIntegrationTests {
         makeDocumentImporter(
             config: DocumentImportConfig(),
             barcodeDecoder: VisionBarcodeImageDecoder(
-                config: BarcodeDecodeConfig(decodeTimeout: generousDecodeBudget)))
+                config: BarcodeDecodeConfig(decodeTimeout: generousDecodeBudget)),
+            imageDecoder: decoderWithOwnLanes())
     }
 
     @Test func qrBearingPngImportsAsOneCompositeArtifact() async throws {
@@ -46,7 +54,7 @@ struct DocumentImporterIntegrationTests {
         // The SAME single row carries the image bytes AND the barcode.
         #expect(doc.barcodePayload == "WALT-COMPOSITE-1")
         #expect(doc.barcodeFormat == .qr)
-        guard case .barcodedImage(_, let bytes, let thumb, let format, _, _, _, _) = persisted.first
+        guard case .barcodedImage(_, let bytes, let thumb, let format, _, _, _, _, _) = persisted.first
         else {
             Issue.record("expected barcodedImage persist, got \(persisted)")
             return
@@ -69,7 +77,7 @@ struct DocumentImporterIntegrationTests {
             Issue.record("expected plain image, got \(result)")
             return
         }
-        guard case .image(_, _, _, _, _, _, let extraction) = persisted.first else {
+        guard case .image(_, _, _, _, _, _, let extraction, _) = persisted.first else {
             Issue.record("expected image persist, got \(persisted)")
             return
         }
@@ -90,7 +98,7 @@ struct DocumentImporterIntegrationTests {
         }
         #expect(doc.widthPx == 64)
         #expect(doc.heightPx == 48)
-        guard case .image(_, _, _, _, _, _, let extraction) = persisted.first else {
+        guard case .image(_, _, _, _, _, _, let extraction, _) = persisted.first else {
             Issue.record("expected image persist, got \(persisted)")
             return
         }
@@ -125,7 +133,7 @@ struct DocumentImporterIntegrationTests {
                 return DocumentImportAnswer(label: question.label, keepCode: false)
             },
             persist: {
-                if case .image(_, _, _, _, let width, _, _) = $0 { stored = width }
+                if case .image(_, _, _, _, let width, _, _, _) = $0 { stored = width }
             })
         #expect(preview?.width == 1536)
         #expect(preview?.height == 1536)

@@ -5,7 +5,7 @@ import Foundation
 public enum Schema {
     public static let databaseName: String = "walt_passes.db"
 
-    public static let version: Int = 10
+    public static let version: Int = 11
 
     public enum Tables {
         public static let schemaMeta: String = "schema_meta"
@@ -16,6 +16,7 @@ public enum Schema {
         public static let passLocalizedImages: String = "pass_localized_images"
         public static let documents: String = "documents"
         public static let documentThumbnails: String = "document_thumbnails"
+        public static let documentListThumbnails: String = "document_list_thumbnails"
         public static let documentPageRasters: String = "document_page_rasters"
         public static let scannableCards: String = "scannable_cards"
         public static let freePageWipe: String = "wipe_free_pages"
@@ -122,9 +123,8 @@ public enum Schema {
     /// Referenced from both `ddl` (fresh installs) and `migrations[5]` (v5 -> v6 upgrades)
     /// so the two paths cannot drift. iOS-ONLY: Android renders pages per-open inside its
     /// isolated `:pdfRenderer` sandbox and stores no rasters; iOS has no sandbox, so pages
-    /// are rendered once at import and display consumes these Walt-produced blobs. From
-    /// here on the iOS schema chain runs one version ahead of Android's (iOS v7/v8
-    /// mirror Android v6/v7, landed with ios-dts.1).
+    /// are rendered once at import and display consumes these Walt-produced blobs.
+    /// iOS v7/v8 mirror Android v6/v7, landed with ios-dts.1.
     private static let v6PageRasterTables: [String] = [
         """
         CREATE TABLE IF NOT EXISTS document_page_rasters (
@@ -138,8 +138,7 @@ public enum Schema {
         """
     ]
 
-    /// v6 -> v7 migration (mirror of Android's V5_TO_V6_ADD_DOCUMENT_FORMAT — the iOS
-    /// chain runs one version ahead since the iOS-only v6 raster table). Adds the
+    /// v6 -> v7 migration (mirror of Android's V5_TO_V6_ADD_DOCUMENT_FORMAT). Adds the
     /// `format` container discriminator plus the decoded image dimensions (wpass-i9x).
     /// Pure additive ALTERs; every existing row is a PDF, which is exactly what the
     /// DEFAULT backfills. `pdf_bytes` is reused verbatim for image bytes — renaming
@@ -189,6 +188,19 @@ public enum Schema {
         """
     ]
 
+    /// v11: a document's picture for a list, where its thumbnail is larger than the list box, and the index
+    /// its lookup reads `documents` through. Documents stored earlier have no row.
+    private static let v11DocumentListThumbnailTable: [String] = [
+        """
+        CREATE TABLE IF NOT EXISTS document_list_thumbnails (
+            document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+            bytes       BLOB    NOT NULL,
+            PRIMARY KEY (document_id)
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_documents_list_shape ON documents(id, format, width_px, height_px)",
+    ]
+
     /// The DDL block that brings a fresh database to `version`. Statements are listed in
     /// dependency order (parent tables before child tables); they are executed in a
     /// single transaction by the implementation.
@@ -207,7 +219,7 @@ public enum Schema {
         // One typed list: chained with `+`, these take the compiler seconds to type-check.
         let steps: [[String]] = [
             passTables, v2DocumentTables, v4ScannableCardTables, v6PageRasterTables, v7DocumentFormatColumns,
-            v8BarcodeColumns, v9PassArchiveTable, v10PassLocalizedImageTable,
+            v8BarcodeColumns, v9PassArchiveTable, v10PassLocalizedImageTable, v11DocumentListThumbnailTable,
         ]
         return steps.flatMap { $0 }
     }()
@@ -267,7 +279,7 @@ public enum Schema {
     ]
 
     /// Forward-only migrations keyed by `fromVersion`, each run in one transaction with its version bump.
-    /// From v6 the iOS chain runs one version ahead of Android.
+    /// The iOS numbers run ahead of Android's: v6 (page rasters) and v11 (list thumbnails) are iOS-only.
     public static let migrations: [Int: [String]] = [
         1: v2DocumentTables,
         2: v3ScannableCardTables,
@@ -278,5 +290,6 @@ public enum Schema {
         7: v8BarcodeColumns,
         8: v9PassArchiveTable,
         9: v10PassLocalizedImageTable,
+        10: v11DocumentListThumbnailTable,
     ]
 }

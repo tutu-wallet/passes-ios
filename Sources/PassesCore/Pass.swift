@@ -77,6 +77,7 @@ public enum TransitType: Sendable, CaseIterable {
 /// it preserves the Android contract (where the wrapper exists because `ByteArray` has
 /// reference equality) and gives callers an opaque handle that signals "image bytes, do
 /// not do arithmetic on this."
+/// A document's list thumbnail is wrapped in one too, to be drawn the same way.
 public struct ImageBytes: Sendable, Equatable {
     public let bytes: Data
 

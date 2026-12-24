@@ -33,10 +33,14 @@ public enum DocumentBounds {
     /// (~6-10 MiB per 4 MP PNG page). A legitimate rejection here is the signal to
     /// reconsider PNG for photographic pages, not to raise the bound.
     public static let maxTotalRasterBytes: Int64 = 4 * DocumentBounds.maxBytes
+    /// The box a list thumbnail fits in, and its encoded byte cap.
+    public static let maxListThumbnailWidthPx: Int = 600
+    public static let maxListThumbnailHeightPx: Int = 800
+    public static let maxListThumbnailBytes: Int64 = 3 * 1024 * 1024
 }
 
 /// One Walt-produced page raster as stored in `document_page_rasters` (ios-dts.16
-/// render-once). `bytes` is the PNG encode of the page rendered once at import;
+/// render-once), or a document's list thumbnail. `bytes` is the PNG encode of the page rendered once at import;
 /// `widthPx`/`heightPx` are the raster's own aspect-correct dimensions. The storage
 /// layer never decodes the blob — it round-trips opaque, like `pdf_bytes`.
 ///
@@ -83,7 +87,8 @@ public enum DocumentFormat: String, Sendable, CaseIterable {
 /// a PDF with dimensions, and (via `ImageFormat`, ios-6o2) an image labeled `pdf`.
 /// `bytes` is the ORIGINAL document bytes (PDF or compressed image);
 /// storage round-trips them opaque. `thumbnailBytes` is the Walt-produced display
-/// raster, PNG-encoded upstream.
+/// raster, PNG-encoded upstream. `listThumbnail` is an image's picture for a list: pass on what `persist`
+/// received, nil where `thumbnailBytes` already fits the box (a PDF's does) or could not be scaled.
 ///
 /// iOS deviation from the Android shape: the `pdf` arm additionally carries
 /// `pageRasters` — the render-once per-page display rasters (ios-dts.16), which Android
@@ -122,19 +127,20 @@ public enum DocumentInsert: Sendable {
     /// constructed (ios-6o2).
     case image(
         label: String, bytes: Data, thumbnailBytes: Data, format: ImageFormat,
-        widthPx: Int, heightPx: Int)
+        widthPx: Int, heightPx: Int, listThumbnail: DocumentPageRasterBlob?)
     /// A composite (image + extracted barcode) persisted as ONE row; always
     /// image-backed by the same `ImageFormat` construction.
     case barcodedImage(
         label: String, bytes: Data, thumbnailBytes: Data, format: ImageFormat,
-        widthPx: Int, heightPx: Int, barcodePayload: String, barcodeFormat: ScannableFormat)
+        widthPx: Int, heightPx: Int, barcodePayload: String, barcodeFormat: ScannableFormat,
+        listThumbnail: DocumentPageRasterBlob?)
 
     /// Shared accessors, mirroring the Android sealed interface's common vals.
     public var label: String {
         switch self {
         case .pdf(let label, _, _, _, _),
-            .image(let label, _, _, _, _, _),
-            .barcodedImage(let label, _, _, _, _, _, _, _):
+            .image(let label, _, _, _, _, _, _),
+            .barcodedImage(let label, _, _, _, _, _, _, _, _):
             return label
         }
     }
@@ -142,8 +148,8 @@ public enum DocumentInsert: Sendable {
     public var bytes: Data {
         switch self {
         case .pdf(_, let bytes, _, _, _),
-            .image(_, let bytes, _, _, _, _),
-            .barcodedImage(_, let bytes, _, _, _, _, _, _):
+            .image(_, let bytes, _, _, _, _, _),
+            .barcodedImage(_, let bytes, _, _, _, _, _, _, _):
             return bytes
         }
     }
@@ -151,8 +157,8 @@ public enum DocumentInsert: Sendable {
     public var thumbnailBytes: Data {
         switch self {
         case .pdf(_, _, let thumbnailBytes, _, _),
-            .image(_, _, let thumbnailBytes, _, _, _),
-            .barcodedImage(_, _, let thumbnailBytes, _, _, _, _, _):
+            .image(_, _, let thumbnailBytes, _, _, _, _),
+            .barcodedImage(_, _, let thumbnailBytes, _, _, _, _, _, _):
             return thumbnailBytes
         }
     }
@@ -218,4 +224,6 @@ public enum DocumentStorageRejectedKind: Sendable, CaseIterable {
     /// `pageCount`) or a raster exceeding `DocumentBounds.maxRasterPixels`. Render-once
     /// (ios-dts.16) requires a complete, bounded raster set at insert.
     case pageRastersInvalidAtStorage
+    /// A list thumbnail outside `DocumentBounds`' list box or byte cap, or empty.
+    case listThumbnailInvalidAtStorage
 }

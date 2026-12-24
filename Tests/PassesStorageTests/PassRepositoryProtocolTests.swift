@@ -297,6 +297,10 @@ private final class FakePassRepository: PassRepository, @unchecked Sendable {
         .success(value: Data([0x00]))
     }
 
+    func loadDocumentListThumbnail(id: DocumentRecordId) async -> StorageResult<Data?> {
+        .success(value: nil)
+    }
+
     func deleteDocument(id: DocumentRecordId) async -> StorageResult<Void> {
         .success(value: ())
     }

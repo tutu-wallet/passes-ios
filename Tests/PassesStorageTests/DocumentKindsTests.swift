@@ -85,7 +85,9 @@ struct DocumentKindsTests {
     @Test func imageInsertPersistsFormatAndDimensionsAsASinglePage() async throws {
         let (repo, _) = try makeRepository()
         let result = await repo.insertDocument(
-            .image(label: "Receipt", bytes: png, thumbnailBytes: thumb, format: .png, widthPx: 640, heightPx: 480))
+            .image(
+                label: "Receipt", bytes: png, thumbnailBytes: thumb, format: .png, widthPx: 640,
+                heightPx: 480, listThumbnail: nil))
         guard case .success(let id) = result else {
             Issue.record("image insert failed: \(result)")
             return
@@ -112,7 +114,7 @@ struct DocumentKindsTests {
         let result = await repo.insertDocument(
             .barcodedImage(
                 label: "Loyalty", bytes: png, thumbnailBytes: thumb, format: .jpeg,
-                widthPx: 800, heightPx: 600, barcodePayload: "MEMBER-42", barcodeFormat: .qr))
+                widthPx: 800, heightPx: 600, barcodePayload: "MEMBER-42", barcodeFormat: .qr, listThumbnail: nil))
         guard case .success = result else {
             Issue.record("composite insert failed: \(result)")
             return
@@ -134,7 +136,9 @@ struct DocumentKindsTests {
         // An image cannot violate the page cap by construction; the byte cap binds.
         let oversized = Data(count: Int(DocumentBounds.maxBytes) + 1)
         let rejected = await repo.insertDocument(
-            .image(label: "Big", bytes: oversized, thumbnailBytes: thumb, format: .png, widthPx: 10, heightPx: 10))
+            .image(
+                label: "Big", bytes: oversized, thumbnailBytes: thumb, format: .png, widthPx: 10,
+                heightPx: 10, listThumbnail: nil))
         guard case .failure(let error) = rejected else {
             Issue.record("oversized image was accepted")
             return
@@ -142,7 +146,9 @@ struct DocumentKindsTests {
         #expect(error == .documentRejected(kind: .oversizedAtStorage))
 
         let accepted = await repo.insertDocument(
-            .image(label: "Small", bytes: png, thumbnailBytes: thumb, format: .png, widthPx: 10, heightPx: 10))
+            .image(
+                label: "Small", bytes: png, thumbnailBytes: thumb, format: .png, widthPx: 10,
+                heightPx: 10, listThumbnail: nil))
         guard case .success = accepted else {
             Issue.record("in-cap image rejected: \(accepted)")
             return
@@ -152,7 +158,9 @@ struct DocumentKindsTests {
     @Test func insertTrimsTheLabelAcrossArms() async throws {
         let (repo, _) = try makeRepository()
         let result = await repo.insertDocument(
-            .image(label: "  Receipt  ", bytes: png, thumbnailBytes: thumb, format: .png, widthPx: 1, heightPx: 1))
+            .image(
+                label: "  Receipt  ", bytes: png, thumbnailBytes: thumb, format: .png, widthPx: 1,
+                heightPx: 1, listThumbnail: nil))
         guard case .success = result else {
             Issue.record("insert failed: \(result)")
             return
@@ -168,7 +176,7 @@ struct DocumentKindsTests {
         let result = await repo.insertDocument(
             .barcodedImage(
                 label: "Loyalty", bytes: png, thumbnailBytes: thumb, format: .webp,
-                widthPx: 320, heightPx: 240, barcodePayload: "P", barcodeFormat: .aztec))
+                widthPx: 320, heightPx: 240, barcodePayload: "P", barcodeFormat: .aztec, listThumbnail: nil))
         guard case .success(let id) = result else {
             Issue.record("insert failed: \(result)")
             return
@@ -213,7 +221,9 @@ struct DocumentKindsTests {
         let (repo, queue) = try makeRepository()
         guard
             case .success = await repo.insertDocument(
-                .image(label: "Img", bytes: png, thumbnailBytes: thumb, format: .png, widthPx: 5, heightPx: 5))
+                .image(
+                    label: "Img", bytes: png, thumbnailBytes: thumb, format: .png, widthPx: 5,
+                    heightPx: 5, listThumbnail: nil))
         else {
             Issue.record("insert failed")
             return
@@ -233,7 +243,9 @@ struct DocumentKindsTests {
         let (repo, queue) = try makeRepository()
         guard
             case .success = await repo.insertDocument(
-                .image(label: "Img", bytes: png, thumbnailBytes: thumb, format: .png, widthPx: 5, heightPx: 5))
+                .image(
+                    label: "Img", bytes: png, thumbnailBytes: thumb, format: .png, widthPx: 5,
+                    heightPx: 5, listThumbnail: nil))
         else {
             Issue.record("insert failed")
             return
@@ -258,7 +270,9 @@ struct DocumentKindsTests {
     @Test func imageRowsCarryNoPageRastersAndRefuseBackfill() async throws {
         let (repo, queue) = try makeRepository()
         let result = await repo.insertDocument(
-            .image(label: "Img", bytes: png, thumbnailBytes: thumb, format: .png, widthPx: 5, heightPx: 5))
+            .image(
+                label: "Img", bytes: png, thumbnailBytes: thumb, format: .png, widthPx: 5,
+                heightPx: 5, listThumbnail: nil))
         guard case .success(let id) = result else {
             Issue.record("insert failed: \(result)")
             return
@@ -303,7 +317,7 @@ struct DocumentKindsTests {
             let result = await repo.insertDocument(
                 .barcodedImage(
                     label: "L", bytes: png, thumbnailBytes: thumb, format: .png,
-                    widthPx: 1, heightPx: 1, barcodePayload: "p", barcodeFormat: format))
+                    widthPx: 1, heightPx: 1, barcodePayload: "p", barcodeFormat: format, listThumbnail: nil))
             guard case .success = result else {
                 Issue.record("insert failed for \(format)")
                 return

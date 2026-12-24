@@ -18,14 +18,13 @@ public func makeDocumentImporter(
     makeDocumentImporter(config: config, barcodeDecoder: VisionBarcodeImageDecoder())
 }
 
-/// Test seam: the same importer over an injected barcode decoder.
+/// Test seam: the same importer over injected decoders.
 func makeDocumentImporter(
-    config: DocumentImportConfig, barcodeDecoder: any BarcodeImageDecoder
+    config: DocumentImportConfig, barcodeDecoder: any BarcodeImageDecoder,
+    imageDecoder: any BoundedImageDecoder = makeBoundedImageDecoder()
 ) -> any DocumentImporter {
     // The concrete type: the importer's question is not part of the public `PDFImporter`.
     let pdfImporter = DefaultPDFImporter(config: config.pdfConfig)
-    // NO config argument, as above.
-    let imageDecoder = makeBoundedImageDecoder()
     let deps = DefaultDocumentImporter.Deps(
         pdfImport: { bytes, label, confirm, persist in
             try await pdfImporter.import(
@@ -48,7 +47,8 @@ func makeDocumentImporter(
                 }
                 return .decoded(
                     thumbnailBytes: thumbnail, widthPx: raster.widthPx, heightPx: raster.heightPx,
-                    preview: withPreview ? scaledToPreview(raster.image, turnToFit: true) : nil)
+                    preview: withPreview ? scaledToPreview(raster.image, turnToFit: true) : nil,
+                    listThumbnail: makeListThumbnail(of: raster.image))
             }
         },
         barcodeExtract: { bytes in
@@ -69,10 +69,12 @@ typealias PdfPersistAdapter =
 /// The pdf backend's question, answered with the label to store.
 typealias PdfConfirmAdapter = @Sendable (_ pageCount: Int, _ preview: CGImage) async throws -> String
 
-/// The image seam's collapsed value: the encoded Walt-produced thumbnail, the
-/// dimensions and, where the host is to be asked, the preview.
+/// The image seam's collapsed value: the encoded Walt-produced thumbnail, the dimensions, the preview
+/// where the host is to be asked, and the list's picture where the thumbnail is larger than its box.
 enum ImageDecodeOutcome: Sendable {
-    case decoded(thumbnailBytes: Data, widthPx: Int, heightPx: Int, preview: CGImage?)
+    case decoded(
+        thumbnailBytes: Data, widthPx: Int, heightPx: Int, preview: CGImage?,
+        listThumbnail: StoredPageRaster? = nil)
     case rejected(ImageDecodeRejectedKind)
 }
 
@@ -272,14 +274,14 @@ struct DefaultDocumentImporter: DocumentImporter {
                 event: ImageImportFailedEvent(outcome: .decode, durationMillis: deps.now() - startedAt))
             return .imageRejected(kind)
         // A host is never skipped past its question.
-        case .decoded(_, _, _, nil) where asksHost:
+        case .decoded(_, _, _, nil, _) where asksHost:
             guardHook.onImportFailed(
                 event: ImageImportFailedEvent(outcome: .decode, durationMillis: deps.now() - startedAt))
             return .imageRejected(.decodeFailed)
-        case .decoded(let thumbnailBytes, let widthPx, let heightPx, let preview):
+        case .decoded(let thumbnailBytes, let widthPx, let heightPx, let preview, let listThumbnail):
             decoded = DecodedImage(
                 thumbnailBytes: thumbnailBytes, widthPx: widthPx, heightPx: heightPx,
-                preview: preview)
+                preview: preview, listThumbnail: listThumbnail)
         }
 
         // The code is read before anyone is asked, so the question can carry it.
@@ -341,6 +343,7 @@ struct DefaultDocumentImporter: DocumentImporter {
         let widthPx: Int
         let heightPx: Int
         let preview: CGImage?
+        let listThumbnail: StoredPageRaster?
     }
 
     /// A host can keep or leave the code offered, and cannot keep one that was not.
@@ -378,12 +381,13 @@ struct DefaultDocumentImporter: DocumentImporter {
             return .barcodedImage(
                 label: label, bytes: bytes, thumbnailBytes: decoded.thumbnailBytes,
                 format: format, widthPx: decoded.widthPx, heightPx: decoded.heightPx,
-                barcodePayload: payload, barcodeFormat: symbology)
+                barcodePayload: payload, barcodeFormat: symbology,
+                listThumbnail: decoded.listThumbnail)
         case .degraded(let outcome):
             return .image(
                 label: label, bytes: bytes, thumbnailBytes: decoded.thumbnailBytes,
                 format: format, widthPx: decoded.widthPx, heightPx: decoded.heightPx,
-                barcodeExtraction: outcome)
+                barcodeExtraction: outcome, listThumbnail: decoded.listThumbnail)
         }
     }
 
@@ -461,6 +465,18 @@ struct DefaultDocumentImporter: DocumentImporter {
         }
         return bytes.count > maxBytes ? .oversized(prefix: bytes) : .bytes(bytes)
     }
+}
+
+/// The raster scaled into the list box, the one page 0 of a PDF is drawn into, aspect kept. Nil where the
+/// raster already fits, or cannot be scaled: a list picture never fails an import.
+private func makeListThumbnail(of raster: CGImage) -> StoredPageRaster? {
+    let width = DefaultPDFImporter.thumbWidthPx
+    let height = DefaultPDFImporter.thumbHeightPx
+    guard raster.width > width || raster.height > height,
+        let scaled = scaledToFit(raster, maxWidth: width, maxHeight: height),
+        let png = encodePng(scaled)
+    else { return nil }
+    return StoredPageRaster(pngBytes: png, widthPx: scaled.width, heightPx: scaled.height)
 }
 
 /// PNG-encode a Walt-produced raster (never hostile bytes) for the thumbnail.

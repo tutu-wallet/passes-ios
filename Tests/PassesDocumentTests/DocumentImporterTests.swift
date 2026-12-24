@@ -107,7 +107,7 @@ func makeImporter(
         imageDecode: { bytes, maxPx, withPreview in
             seams.lock.withLock { seams.imageCalls.append((bytes, maxPx, withPreview)) }
             seams.cancelTask(if: .imageDecode)
-            guard case .decoded(let thumbnail, let width, let height, _) = seams.imageOutcome
+            guard case .decoded(let thumbnail, let width, let height, _, _) = seams.imageOutcome
             else { return seams.imageOutcome }
             return .decoded(
                 thumbnailBytes: thumbnail, widthPx: width, heightPx: height,
@@ -230,7 +230,7 @@ struct DocumentImporterTests {
         #expect(doc.id.value == "fixed-id")
         #expect(seams.imageCalls.first?.maxPx == DocumentImportConfig.defaultMaxImageDecodePx)
         guard
-            case .image(let label, let bytes, _, let format, let width, let height, let extraction) =
+            case .image(let label, let bytes, _, let format, let width, let height, let extraction, _) =
                 seams.persisted.first
         else {
             Issue.record("expected image persist, got \(seams.persisted)")
@@ -324,7 +324,7 @@ struct DocumentImporterTests {
         #expect(seams.extractCalls.first == pngBytes)
         #expect(seams.imageCalls.first?.bytes == pngBytes)
         guard
-            case .barcodedImage(_, let bytes, _, let format, _, _, let payload, let symbology) =
+            case .barcodedImage(_, let bytes, _, let format, _, _, let payload, let symbology, _) =
                 seams.persisted.first
         else {
             Issue.record("expected barcodedImage persist, got \(seams.persisted)")
@@ -417,7 +417,7 @@ struct DocumentImporterTests {
 extension DocumentPersist {
     /// The image arm's extraction outcome, for assertions.
     fileprivate var imageExtraction: BarcodeExtractionOutcome? {
-        if case .image(_, _, _, _, _, _, let extraction) = self { return extraction }
+        if case .image(_, _, _, _, _, _, let extraction, _) = self { return extraction }
         return nil
     }
 }

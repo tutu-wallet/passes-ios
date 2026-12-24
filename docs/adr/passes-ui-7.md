@@ -39,4 +39,4 @@ No code is drawn on a list, from a payload or from a pass's barcode (`passes-ui-
 ## Documents on a list (Android ADR 0005 D1.C / D1.L mirrors)
 
 - **D1.C:** a document takes a class colour like every other class. The class is told by the class label and the "Pass type" row, never by colour.
-- **D1.L:** a host may list documents together with the other classes under `passes-ui-6`, provided documents never masquerade as passes in the model. Its item draws no page and no thumbnail (`passes-ui-6`, condition 4).
+- **D1.L:** a host may list documents together with the other classes under `passes-ui-6`, provided documents never masquerade as passes in the model. Its item draws no page, and no image but the list thumbnail in its document tile (`passes-ui-6`, condition 4).

@@ -40,7 +40,7 @@ struct GrdbDatabaseFactoryTests {
                 Schema.Tables.passLocales, Schema.Tables.passArchives, Schema.Tables.passLocalizedImages,
                 Schema.Tables.documents,
                 Schema.Tables.documentThumbnails, Schema.Tables.documentPageRasters,
-                Schema.Tables.scannableCards,
+                Schema.Tables.scannableCards, Schema.Tables.documentListThumbnails,
             ]
             let present = try queue.read { db in
                 try tables.filter { try db.tableExists($0) }
@@ -229,6 +229,44 @@ struct GrdbDatabaseFactoryTests {
         }
 
         #expect(fresh == migrated)
+    }
+
+    @Test func aVersionTenFileWithRowsOpensAndLoads() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("walt_v10_\(UUID().uuidString).db")
+        let old = try DatabaseQueue(path: url.path)
+        try await old.write { db in
+            let steps = (1...9).flatMap { Schema.migrations[$0] ?? [] }
+            for statement in Self.historicalV1Ddl + steps {
+                try db.execute(sql: statement)
+            }
+            let rows: [(String, Int?, Int?)] = [("pdf", nil, nil), ("png", 1200, 900), ("jpeg", 600, 800)]
+            for (index, row) in rows.enumerated() {
+                try db.execute(
+                    sql: "INSERT INTO documents (id, display_label, pdf_bytes, byte_count, page_count, "
+                        + "imported_at_epoch_ms, format, width_px, height_px) VALUES (?, 'Old', ?, 1, 1, 1, ?, ?, ?)",
+                    arguments: [index + 1, Data([1]), row.0, row.1, row.2])
+                try db.execute(
+                    sql: "INSERT INTO document_thumbnails (document_id, bytes) VALUES (?, ?)",
+                    arguments: [index + 1, Data([UInt8(index + 10)])])
+            }
+            try GrdbDatabaseFactory.writeVersion(db, 10)
+        }
+        try old.close()
+
+        let repo = try GrdbPassRepository(dbQueue: GrdbDatabaseFactory.open(at: url))
+        var list: [Data?] = []
+        for raw in 1...3 {
+            let id = DocumentRecordId(Int64(raw))
+            #expect(await repo.loadDocumentThumbnail(id: id) == .success(value: Data([UInt8(raw + 9)])))
+            guard case .success(let picture) = await repo.loadDocumentListThumbnail(id: id) else {
+                Issue.record("load failed")
+                return
+            }
+            list.append(picture)
+        }
+        // The large image has none; the PDF's and the small image's thumbnails fit the list box.
+        #expect(list == [Data([10]), nil, Data([12])])
+        repo.close()
     }
 
     /// The historical v1 on-disk shape: everything in today's `ddl` head except the

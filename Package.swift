@@ -134,9 +134,12 @@ let package = Package(
         ),
         .testTarget(
             name: "PassesDocumentTests",
-            // PassesStorage: the ImageFormat roster-parity guard only.
-            // PassesBarcode: the integration tests' decode budget.
-            dependencies: ["PassesDocument", "PassesCore", "PassesStorage", "PassesBarcode", "PassesPDF"],
+            // PassesStorage: the ImageFormat roster and list box guards. PassesBarcode: decode budgets
+            // and stand-ins. PassesImage: decode lanes of a test's own. PassesUI: the decoder a list draws with.
+            dependencies: [
+                "PassesDocument", "PassesCore", "PassesStorage", "PassesBarcode", "PassesPDF", "PassesUI",
+                "PassesImage",
+            ],
             path: "Tests/PassesDocumentTests"
         ),
         .testTarget(
