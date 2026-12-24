@@ -200,7 +200,7 @@ bounds set there apply in full, with the tests a host owes. `docs/adr/passes-ui-
      `ImageRenderBounds` near twice the tile's size in pixels. Nothing of the file's pixels or colour
      reaches outside it, nor does its touch area, and nothing is stated by the tile alone.
   5. Each item opens a detail surface. A pass's states its signature status in words; any other
-     item's shows the host's "Pass type" row or the kernel's own caption.
+     item's shows the host's "Pass type" row.
 - **Draw pass images only through `BoundedImage`.** A host decodes their bytes with no platform
   image codec or image loader of its own. A host that keeps a `PassImageCache` clears it once a
   deleted pass's row and its removal sheet have both left the screen: the cache holds decoded pixels,
@@ -259,13 +259,29 @@ bounds set there apply in full, with the tests a host owes. `docs/adr/passes-ui-
   `DocumentImporter.import`'s question to the user shows a document before it
   is stored, so before any "Pass type" row. Nothing the host draws there reads
   as verified.
-- **Show the pass type yourself.** The code panel carries no "Created by you" caption. The
-  host shows its own "Pass type" row on a detail or scan screen. Every list of its own meets the
-  five conditions above, so the user has seen the class before the detail screen opens. That
-  screen opens only from such a list or straight after creation or import, never from a deep
-  link, shortcut or widget, and any other showing of the code is reached only through it.
-  `ScannableCardView` and `ScannableCardScreen` with `.hostedTypeRow` show no caption either, so
-  the same applies beside them.
+- **Show the pass type yourself.** The kernel draws no provenance signal for a user-created card or
+  a document on any surface, full screen included: `ScannableCardScreen`, `ScannableCardView`,
+  `ScannableCodePanel`, `DocumentView` and `FullScreenDocumentView` carry no caption. The signal is
+  the host's "Pass type" row on the detail surface. The row names the artifact class in the host's
+  own words ("PDF", "Scanned"), never in words from the user or a file, and never as a kind of
+  pass. It may sit in a collapsed Details section on that surface; host chrome may add to it, never
+  replace it. Every list the host draws meets the five conditions above, so the user has seen the
+  class before that surface opens. The detail surface of a card or document opens only from such a
+  list or straight after creation or import, and `FullScreenDocumentView` only from that detail
+  surface, never from a deep link, shortcut or widget; any other showing of a stored item's code,
+  or of a stored document, a tile under `passes-ui-6` apart, is reached only through its detail
+  surface. Nothing the host draws on a document surface or supplies to it reads as verified, the
+  `closeButton` slot and the labels and colours of `DocumentSemantics` included, since a document
+  can depict anything. The host pins with its own tests the row, the absence of a direct entry, and
+  that what it supplies to a document surface, its full-screen chrome and the import question carry
+  no verified wording or mark. For documents, D5.T in the passes-android [document
+  ADR](https://github.com/tutu-wallet/passes-android/blob/1b11120/docs/adr/0005-pdf-document-support.md)
+  is the source of the rule, of the accepted residual risk of a full-screen document and of the
+  tests.
+- **Isolate a document's display label.** It is a file's name or what was typed for it, and the
+  kernel does not filter it. A host that draws it draws it in a text element of its own, joined to
+  no other words, wrapped with `isolated(_:)` and clipped to a fixed number of lines, and pins
+  this with a test.
 - **Where a code shows, draw no payload text of your own.** `ScannableCodePanel` and
   `ScannableCardScreen` read the payload back verbatim, inside bidi isolates. A host that
   shows a code draws no payload text beside it, even with `showReadback` off. This includes the

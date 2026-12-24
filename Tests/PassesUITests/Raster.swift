@@ -29,6 +29,11 @@ struct Raster {
         self.pixels = pixels
     }
 
+    /// Whether every pixel of `area` is the page's, taken from the top left corner.
+    func isBare(_ area: Box) -> Bool {
+        box(in: area) { pixels[$1 * width + $0] != pixels[0] } == nil
+    }
+
     var bounds: Box { Box(left: 0, right: width - 1, top: 0, bottom: height - 1) }
 
     private func isDark(_ x: Int, _ y: Int) -> Bool { pixels[y * width + x] < 128 }

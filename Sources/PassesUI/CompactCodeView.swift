@@ -30,6 +30,7 @@ public struct CompactCodeView: View {
                 // Same-sized failure tile; silent blank rectangles are the worst
                 // a11y failure mode. Wording matches ScannableCardView's placeholder.
                 Color.clear
+                    .accessibilityElement()
                     .accessibilityLabel(Text("Barcode failed to render"))
             }
         }

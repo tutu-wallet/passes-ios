@@ -1,27 +1,7 @@
 import SwiftUI
 
-/// The ONE pinch-zoom/pan/double-tap primitive both full-screen arms compose
-/// (mirror of Android's `ZoomableImage`, wpass-pl7.4). Zoom is purely
-/// view-side: a `scaleEffect` over already-decoded pixels; nothing re-decodes
-/// on gesture.
-///
-/// THE CLIP LESSON (wpass-pl7.4 review), translated to SwiftUI semantics:
-/// the scaled layer draws outside its layout bounds, so the ONE clip below is
-/// framed to the SLOT (`proxy.size`) — the clip rect is the unscaled slot and
-/// can never follow the content. Compose's exact mistake
-/// (`graphicsLayer(clip=true)` scaling the clip shape) has no direct SwiftUI
-/// form — `.clipped()` clips to layout bounds, which `.scaleEffect` does not
-/// change — but a clip on a content-sized layer instead of the slot-framed
-/// container recreates the Android overdraw of the trust-caption dock the
-/// moment content stops filling the slot. `ZoomableContentTests` pins the
-/// inventory (every `scaleEffect` in this module lives here, one clip,
-/// slot-framed).
-///
-/// Pan is clamped to ±((scale-1) × slot/2) per axis — the content edge never
-/// pans past the slot edge — and resets with the double-tap zoom-out.
-///
-/// The primitive owns its accessibility: one image element with `label`, its
-/// zoom level as the value, and a VoiceOver zoom action driving the same scale.
+/// The one pinch-zoom, pan and double-tap primitive of both full-screen arms.
+/// Clipped to the slot, so zoomed content never paints outside it.
 struct ZoomableContent<Content: View>: View {
     let label: Text
     let content: Content

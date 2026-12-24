@@ -3,48 +3,8 @@ import PassesPDFCore
 import PassesUICore
 import SwiftUI
 
-/// Presentation of a `Document` — the public entry point the consumer composes,
-/// a dispatcher on the sealed `Document` arm set (mirror of Android's
-/// `DocumentView`): `PDFDocument` routes to the swipeable stored-raster pager;
-/// `ImageDocument` routes to a single, no-pager image over the §7 bounded
-/// image decode; `BarcodedImageDocument` (wpass-8lu) routes to the SAME image
-/// surface for its image half — the generated barcode and format switcher are
-/// composed by the consumer with `PassesUI`, so this surface stays image-only
-/// and the two UI towers remain independent.
-///
-/// Trust contract (all arms):
-///
-///  - The non-suppressible `DocumentTrustCaption` is rendered inside every
-///    arm and is not gated by any parameter. No `DocumentView` overload
-///    omits it. The surface-lock test pins the parameter shape; the trust
-///    surface test pins the visible-text contract.
-///  - The view displays only Walt-produced pixels and the caption. ADR 0005
-///    D4: no PDF metadata, no image EXIF, no extracted text.
-///  - No share, export, print, or open-with affordance. ADR 0005 D8.
-///  - Inline surfaces are fixed 1x: no pinch-zoom, no pan. Zoom lives only on
-///    the full-screen detail surface (`FullScreenDocumentView`).
-///
-/// The backend handles are kind-specific and optional: a consumer supplies
-/// `pages` (the ios-dts.16 stored-raster source) for a `PDFDocument`, and the
-/// `imageSource` / `imageDecoder` pair for an `ImageDocument` or
-/// `BarcodedImageDocument` — `imageSource` is decoded only through the bounded
-/// decoder (the §7 lane; `image-decode-1`). The kernel does not check what it
-/// holds: a consumer passes the stored display raster, never the original.
-/// Prefer `.fileURL` for display: a `.data` source
-/// keeps the whole raster resident on this struct for the surface lifetime,
-/// where a file URL keeps Data Protection on the bytes until the lane reads
-/// them. The dispatcher requires the pair matching the
-/// arm; passing a document without its backend is a programming error and
-/// fails fast, so a consumer showing one kind never fabricates the other
-/// backend.
-///
-/// `faceTint` (wpass-80y.2 mirror) is presentation only — the kernel never
-/// learns why a color was chosen and stores nothing. The tint reaches the
-/// FRAME the page render / decoded image sits on and nothing else, in both
-/// arms: the content is real and renders identically tinted or not, and
-/// identically in light and dark. The rounded card shape arrives WITH the
-/// tint (paint only, never a clip); `nil` and a fully transparent tint both
-/// mean "no tint" via the shared `faceIsTinted`. Pass an opaque color.
+/// A `Document` inline at 1x: a PDF takes `pages`, an image arm `imageSource` (the stored display raster,
+/// never the original) and `imageDecoder`; a missing one traps. No provenance is drawn: see `SECURITY.md`.
 public struct DocumentView: View {
     public let doc: any Document
     public let pages: (any DocumentPageSource)?
@@ -52,6 +12,7 @@ public struct DocumentView: View {
     public let imageDecoder: (any BoundedImageDecoder)?
     public let telemetry: DocumentTelemetryGuard
     public let onOpenFullScreen: (() -> Void)?
+    /// Colours the frame only, never the content; pass an opaque colour.
     public let faceTint: ArgbColor?
 
     public init(
@@ -105,10 +66,7 @@ public struct DocumentView: View {
         }
     }
 
-    /// Pure face decision routed through the shared `faceIsTinted` gate so the
-    /// body cannot skip it — `nil` means "keep the flush laneBackground frame".
-    /// Internal so a test pins BOTH directions (the wpass-80y.5 lesson); shared
-    /// by both arms so they cannot drift on the one thing `faceTint` touches.
+    /// The tint to paint, or nil for the flush `frameBackground`. One decision for both arms.
     static func resolvedFace(_ faceTint: ArgbColor?) -> ArgbColor? {
         faceIsTinted(faceTint) ? faceTint : nil
     }
@@ -133,14 +91,11 @@ private func documentFace(faceTint: ArgbColor?, style: DocumentSemantics) -> som
         RoundedRectangle(cornerRadius: DocumentView.faceRadius)
             .fill(tint.swiftUIColor)
     } else {
-        style.laneBackground.swiftUIColor
+        style.frameBackground.swiftUIColor
     }
 }
 
-/// Presentation of a `PDFDocument` — the non-suppressible trust caption above a
-/// swipeable pager of stored Walt-produced rasters (ios-dts.16 render-once:
-/// this module holds no PDF parser and cannot re-parse the original bytes).
-/// Fills the bounds the consumer gives it and does NOT assume a full screen.
+/// A swipeable pager of stored rasters. It fills the bounds it is given.
 private struct PdfDocumentView: View {
     let doc: PDFDocument
     let pages: any DocumentPageSource
@@ -156,7 +111,6 @@ private struct PdfDocumentView: View {
     var body: some View {
         let style = semantics ?? .placeholder
         VStack(spacing: 8) {
-            DocumentTrustCaption()
             pager(style: style)
             if let onOpenFullScreen {
                 FullScreenBanner(
@@ -173,10 +127,6 @@ private struct PdfDocumentView: View {
 
     @ViewBuilder
     private func pager(style: DocumentSemantics) -> some View {
-        // SwiftUI's TabView(.page) replaces Compose's HorizontalPager.
-        // The pager fills the slot between the caption and the optional
-        // banner; ContentScale.Fit equivalent comes from the page view's
-        // `aspectRatio(contentMode: .fit)`.
         TabView(selection: $currentPage) {
             ForEach(0..<doc.pageCount, id: \.self) { page in
                 DocumentPage(
@@ -201,19 +151,8 @@ private struct PdfDocumentView: View {
     }
 }
 
-/// Presentation of an `ImageDocument` — the non-suppressible trust caption
-/// above a single, fixed-fit image: the image-arm analogue of
-/// `PdfDocumentView`, minus the pager (an image is a single page, so no
-/// `TabView` and no cache). The supplied source is decoded once through the §7
-/// bounded lane (the caller-supplied `BoundedImageDecoder` protocol, never a
-/// concrete type) and the raster is letterboxed into the slot. A
-/// `BarcodedImageDocument` renders its image half here identically — the
-/// dispatcher passes only the `documentId` supertype, so this surface cannot
-/// tell the arms apart, which is the point: no barcode field can leak in.
-///
-/// ADR 0005 D4: no image metadata, no EXIF, no extracted text — the
-/// accessibility label is a fixed neutral string. Loading/Failed render
-/// nothing inline; the lane tone is the placeholder, matching the PDF arm.
+/// One fixed-fit image decoded through the bounded decoder. The accessibility label is a fixed string,
+/// and only the `documentId` arrives here, so no barcode or metadata field can leak in.
 private struct ImageDocumentView: View {
     let documentId: any DocumentId
     let source: ImageDecodeSource
@@ -229,17 +168,13 @@ private struct ImageDocumentView: View {
     var body: some View {
         let style = semantics ?? .placeholder
         VStack(spacing: 8) {
-            DocumentTrustCaption()
             imageSlot(style: style)
             if let onOpenFullScreen {
                 FullScreenBanner(
                     label: style.fullScreenBannerLabel, style: style, action: onOpenFullScreen)
             }
         }
-        // The restart key (Android's produceState keys, wpass-8lu): fires on
-        // appear, on REappear, and whenever the document changes in place — a
-        // consumer swapping `doc` at a stable tree position must never keep
-        // the previous document's pixels on a trust surface.
+        // Restarts when the document changes in place, so no earlier document's pixels stay.
         .task(id: documentId.value) {
             viewModel.start(
                 documentId: documentId,

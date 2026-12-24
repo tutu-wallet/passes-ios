@@ -2,13 +2,8 @@ import Testing
 
 @testable import PassesUICore
 
-/// Pins the FSI/PDI fence shape. Both `PassesUI`'s security sheets (verbatim
-/// URL, phone, email, organization name) and `PassesPDFUI`'s document tile
-/// (user-controlled displayLabel) depend on `isolated(s)` returning exactly
-/// `FSI + s + PDI`; a future "polish" that drops or reorders the marks would
-/// silently weaken every consumer at once. Locking the property here means the
-/// failure surfaces in this module's tests before any surface module's
-/// screenshot or snapshot pass.
+/// Pins the FSI/PDI fence shape. The security sheets, and a host drawing a document's display label,
+/// depend on `isolated(s)` being exactly `FSI + s + PDI`.
 @Suite("BidiIsolationTest")
 struct BidiIsolationTests {
 

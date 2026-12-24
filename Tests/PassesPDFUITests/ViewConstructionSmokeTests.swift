@@ -35,34 +35,6 @@ struct ViewConstructionSmokeTests {
         widthPx: 640, heightPx: 480, barcodePayload: "M-1", barcodeFormat: .qr,
         importedAtEpochMs: 0)
 
-    @Test func documentTrustCaptionConstructs() {
-        let v = DocumentTrustCaption()
-        #expect(type(of: v.body) != Never.self)
-    }
-
-    @Test func documentTileConstructs() {
-        let v = DocumentTile(doc: Self.doc, thumbnail: nil, onTap: {})
-        #expect(type(of: v.body) != Never.self)
-    }
-
-    @Test func documentsLaneConstructsWithEmptyDocuments() {
-        let v = DocumentsLane(
-            documents: [],
-            thumbnails: [:],
-            onDocumentTap: { _ in }
-        )
-        #expect(type(of: v.body) != Never.self)
-    }
-
-    @Test func documentsLaneConstructsWithDocuments() {
-        let v = DocumentsLane(
-            documents: [Self.doc],
-            thumbnails: [:],
-            onDocumentTap: { _ in }
-        )
-        #expect(type(of: v.body) != Never.self)
-    }
-
     @Test func documentViewConstructsWithoutFullScreenCallback() {
         let v = DocumentView(
             doc: Self.doc,
@@ -72,9 +44,6 @@ struct ViewConstructionSmokeTests {
     }
 
     @Test func documentViewConstructsWithFaceTint() {
-        // The tinted branch has no consumer yet, so this is its only body
-        // evaluation until the app wires ios-pjs.8. Also the one construction
-        // of the per-page -> container background hoist.
         let v = DocumentView(
             doc: Self.doc,
             pages: Self.pages,
@@ -141,16 +110,6 @@ struct ViewConstructionSmokeTests {
             onClose: {}
         )
         #expect(type(of: v.body) != Never.self)
-    }
-
-    @Test func documentTileWrapsDisplayLabelInBidiIsolates() {
-        // The user-controlled `displayLabel` is wrapped in U+2068 /
-        // U+2069 by `PassesUICore::isolated`. The wrap is the structural
-        // defense against an attacker-controlled filename reordering
-        // surrounding chrome glyphs; the view applies the wrap before
-        // handing the string to the SwiftUI text node.
-        let isolated = isolated(Self.doc.displayLabel)
-        #expect(isolated == "\u{2068}tax-2025.pdf\u{2069}")
     }
 }
 

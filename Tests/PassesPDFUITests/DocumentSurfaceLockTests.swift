@@ -31,21 +31,6 @@ struct DocumentSurfaceLockTests {
 
     private static let pages: any DocumentPageSource = StaticEmptyPageSource()
 
-    @Test func documentTrustCaptionExposesOnlyTheZeroArityInitialiser() {
-        // D5: no `enabled`, no theme suppression flag, no overload that
-        // accepts a state to hide the caption. The caption is
-        // structurally always-on.
-        _ = DocumentTrustCaption()
-    }
-
-    @Test func documentTileExposesExactlyThreePublicInitialiserParameters() {
-        // (doc, thumbnail, onTap). No share/export action, no overflow
-        // menu. Android counts four (the extra is `modifier`); SwiftUI
-        // views never take a `modifier` slot because composition happens
-        // via the view-modifier chain on the consumer side.
-        _ = DocumentTile(doc: Self.doc, thumbnail: nil, onTap: {})
-    }
-
     @Test func documentViewExposesExactlySevenPublicInitialiserParameters() {
         // (doc, pages, imageSource, imageDecoder, telemetry, onOpenFullScreen,
         // faceTint) — the sealed-arm dispatcher (ios-dts.4, Android mirror).
@@ -82,20 +67,10 @@ struct DocumentSurfaceLockTests {
         _ = viewModel.state
     }
 
-    @Test func documentsLaneExposesExactlyThreePublicInitialiserParameters() {
-        // (documents, thumbnails, onDocumentTap). The lane composes the
-        // trust caption inside itself; no parameter omits it.
-        _ = DocumentsLane(
-            documents: [],
-            thumbnails: [:],
-            onDocumentTap: { _ in }
-        )
-    }
-
     @Test func fullScreenDocumentViewExposesExactlyEightPublicInitialiserParameters() {
         // (doc, pages, imageSource, imageDecoder, onClose, telemetry,
-        // initialPage, closeButton). No parameter can omit the trust caption or
-        // add an extraction affordance; required onClose guarantees a back path.
+        // initialPage, closeButton). No parameter can add an
+        // extraction affordance; required onClose guarantees a back path.
         // The exact-arity reference fails to compile on any signature change.
         typealias LockedInit = (
             any Document, (any DocumentPageSource)?, ImageDecodeSource?,

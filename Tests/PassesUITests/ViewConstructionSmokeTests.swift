@@ -138,7 +138,7 @@ struct ViewConstructionSmokeTests {
         )
     }
 
-    @Test func scannableCardTileAndScreenConstruct() {
+    @Test func scannableCardViewAndScreenConstruct() {
         let input = ScannableCardCreateInput(
             payload: "QR payload",
             format: .qr,
@@ -153,29 +153,11 @@ struct ViewConstructionSmokeTests {
             Issue.record("validator should accept fixture input: \(result)")
             return
         }
-        _ = ScannableCardTile(card: card, onTap: {})
         _ = ScannableCardScreen(card: card)
         _ = ScannableCardScreen(card: card, showLabel: false)
-        // The tinted branch has no consumer yet, so this is its only body
-        // evaluation until the app wires ios-pjs.8.
         let tinted = ScannableCardScreen(card: card, faceTint: ArgbColor(argb: 0xFF00_837E))
         #expect(type(of: tinted.body) != Never.self)
         _ = ScannableCardView(card: card)
-        _ = ScannableCardView(card: card, showPayloadCaption: true)
-    }
-
-    @Test func scannableCardViewWithCaptionConstructs() {
-        let result = ScannableCardInputValidator.validate(
-            input: ScannableCardCreateInput(payload: "QR payload", format: .qr, label: "Loyalty"),
-            id: ScannableCardId("card-1"),
-            createdAt: PassInstant(epochMillis: 0)
-        )
-        guard case .success(let card) = result else {
-            Issue.record("validator should accept fixture input: \(result)")
-            return
-        }
-        let v = ScannableCardView(card: card, showPayloadCaption: true)
-        #expect(type(of: v.body) != Never.self)
     }
 
     @Test func passImportRejectionSheetConstructs() {
