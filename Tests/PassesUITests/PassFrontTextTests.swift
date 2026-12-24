@@ -22,18 +22,26 @@ struct PassFrontTextTests {
         #expect(open.hasSuffix("v\u{2069}\u{2069}\u{2069}\u{2026}"))
     }
 
-    @Test func labelAndValueTakeTheirOwnLimits() {
+    @Test func aFieldIsDrawnCutAndReadWhole() {
         let long = String(repeating: "v", count: 600)
-        let drawn = PassField(key: "k", label: long, value: long).onFront
-        #expect(drawn.label == FrontText.cut(long, to: 128))
-        #expect(drawn.value == FrontText.cut(long, to: 128))
+        let context = FieldValueContext(
+            locale: PassLocale("en"), timeZone: .gmt, nowEpochMillis: 0)
+        let field = FaceField(
+            PassField(key: "k", label: long, value: long), strings: .empty, context: context, units: 128)
+        #expect(field.label == FrontText.cut(long, to: 128))
+        #expect(field.value == FrontText.cut(long, to: 128))
+        #expect(field.speech.label == long && field.speech.value == long)
+        let unlabelled = FaceField(
+            PassField(key: "k", value: "v"), strings: .empty, context: context, units: 128)
+        #expect(unlabelled.speech.label == "v" && unlabelled.speech.value.isEmpty)
     }
 
-    @Test(arguments: [0, 8, 9, 256])
-    func aRowHoldsEightFieldsAndNoneIsLeftOut(count: Int) {
+    @Test(arguments: [0, 4, 5, 256])
+    func aRowHoldsFourFieldsAndNoneIsLeftOut(count: Int) {
         let fields = (0..<count).map { PassField(key: "\($0)", value: "v") }
-        #expect(fields.rows.count == (count + 7) / 8)
-        #expect(fields.rows.allSatisfy { $0.count <= 8 })
-        #expect(fields.rows.flatMap { $0 } == fields)
+        let rows = fields.rows(of: FrontText.fieldsPerRow)
+        #expect(rows.count == (count + 3) / 4)
+        #expect(rows.allSatisfy { $0.count <= 4 })
+        #expect(rows.flatMap { $0 } == fields)
     }
 }

@@ -12,7 +12,9 @@ import Testing
     @Test(arguments: PassType.allCases)
     func everyStyleDrawsEveryRow(type: PassType) throws {
         let plain = try height(type, fields())
-        #expect(try height(type, fields(header: Self.extra)) > plain)
+        // A header field sits beside the logo slot, so it need not add height.
+        let bare = try image(type, fields())
+        #expect(try image(type, fields(header: Self.extra)) != bare)
         #expect(try height(type, fields(primary: Self.extra)) > plain)
         #expect(try height(type, fields(secondary: Self.extra)) > plain)
         #expect(try height(type, fields(auxiliary: Self.extra)) > plain)
@@ -32,11 +34,15 @@ import Testing
     }
 
     private func height(_ type: PassType, _ fields: PassFields) throws -> Int {
+        try image(type, fields).height
+    }
+
+    private func image(_ type: PassType, _ fields: PassFields) throws -> FaceShot {
         let pass = Pass(
             type: type, serialNumber: "S", description: "D", organizationName: "O", expirationDate: nil,
             voided: false, colors: PassColors(),
             frontFields: fields, backFields: [], barcode: nil, images: [:], locales: [:])
         let front = PassFront(pass: pass, signatureStatus: .unsigned, telemetry: NoopUiTelemetryGuard())
-        return try #require(ImageRenderer(content: front.frame(width: 390)).cgImage).height
+        return try pixels(front)
     }
 }

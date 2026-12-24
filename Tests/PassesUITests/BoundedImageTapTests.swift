@@ -30,20 +30,30 @@ struct BoundedImageTapTests {
         defer { window.close() }
         window.contentView?.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(100))
-        for (index, x) in [100.0, 224.0].enumerated() {
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                let event = try #require(
-                    NSEvent.mouseEvent(
-                        with: type, location: CGPoint(x: x, y: 24), modifierFlags: [],
-                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                        context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-                window.sendEvent(event)
-                try await Task.sleep(for: .milliseconds(30))
+        for (x, target) in [(100.0, "beside"), (224.0, "tile")] {
+            let before = taps.seen.count
+            // Under load a window that is not ready yet drops a click whole, so one that nothing took is sent
+            // again. One that any view took is not.
+            for _ in 0..<4 where taps.seen.count == before {
+                try await click(window, at: x)
+                // A tap is reported later than its events, by an amount that depends on the machine's load.
+                for _ in 0..<40 where taps.seen.count == before { try await Task.sleep(for: .milliseconds(25)) }
             }
-            // A tap is reported later than its events, by an amount that depends on the machine's load.
-            for _ in 0..<200 where taps.seen.count <= index { try await Task.sleep(for: .milliseconds(25)) }
+            let taken = taps.seen.dropFirst(before)
+            #expect(!taken.isEmpty && taken.allSatisfy { $0 == target }, "a click on \(target) gave \(Array(taken))")
         }
-        #expect(taps.seen == ["beside", "tile"])
+    }
+
+    private func click(_ window: NSWindow, at x: Double) async throws {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(
+                NSEvent.mouseEvent(
+                    with: type, location: CGPoint(x: x, y: 24), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            window.sendEvent(event)
+            try await Task.sleep(for: .milliseconds(30))
+        }
     }
 }
 #endif

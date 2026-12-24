@@ -63,7 +63,7 @@ Any other surface that draws a tile, or an entry there that opens something, ame
 
 Two surfaces off the detail surface may show a pass's face without `PassFront`'s badge and state its status in the words `signatureStatusWords` returns: an **import surface**, where the pass is not saved yet, and an **after-save surface**, which shows a pass straight after its save. On both:
 
-- the words are in view without interaction or scrolling, above the face or where the face's height cannot move them. On iOS the host clips `PassFront` to its shape (`SECURITY.md`), so nothing on the face is drawn over them;
+- the words are in view without interaction or scrolling, above the face or where the face's height cannot move them. `PassFront` clips what it draws to its shape, so nothing on the face is drawn over them;
 - supplied text outside the face is bidi-isolated and clipped to its own lines, and neither covers nor displaces the words or the answers;
 - apart from the words, nothing the host writes reads as verified, and it draws no tick, shield, seal or other mark of approval on the surface or in a window opened from it. An explanation, below, may say what the words mean.
 
@@ -91,7 +91,7 @@ An after-save surface does not count as stating the status before a save: a host
 
 A consumer detail that composes kernel primitives (`BarcodeView`) inside its own ticket card instead of mounting `PassFront` takes over two signals, signature status and expiry:
 
-- **Kernel-guaranteed only where the kernel view is mounted with its defaults:** the signature badge and `ExpiredOverlay` inside `PassFront`, each suppressible only through its bounded opt-out, after which the host discloses the state itself.
+- **Kernel-guaranteed only where the kernel view is mounted with its defaults:** the signature badge and the expired wash with its label inside `PassFront`, each suppressible only through its bounded opt-out, after which the host discloses the state itself.
 - **Consumer-owned when composing primitives directly:** a trust caption stating signature status in the words `signatureStatusWords` returns for the kernel's `SignatureStatus` classification (never a stronger claim than the classification supports; a self-signed pass is signed), and an expired treatment derived from the pass's own dates. A consumer that wants kernel-guaranteed status presentation mounts `PassFront`.
 
 On every card and document surface provenance is the host's, in its "Pass type" row (`SECURITY.md`).

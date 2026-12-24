@@ -18,9 +18,22 @@ extension EnvironmentValues {
 extension View {
     /// The host's entry point into PassesUI. Wraps `content` so every PassesUI view
     /// can read `\.passesSemantics`. Mirror of Android's `PassesTheme` composable
-    /// and `LocalPassesSemantics` CompositionLocal.
-    public func passesTheme(_ semantics: PassesSemantics) -> some View {
+    /// and `LocalPassesSemantics` CompositionLocal. `displayFace` reaches the pass face alone.
+    public func passesTheme(_ semantics: PassesSemantics, displayFace: DisplayFace? = nil) -> some View {
         environment(\.passesSemantics, semantics)
+            .environment(\.passesDisplayFace, displayFace)
+    }
+}
+
+/// Not public, so `passesTheme` is the one way in.
+struct PassesDisplayFaceKey: EnvironmentKey {
+    static let defaultValue: DisplayFace? = nil
+}
+
+extension EnvironmentValues {
+    var passesDisplayFace: DisplayFace? {
+        get { self[PassesDisplayFaceKey.self] }
+        set { self[PassesDisplayFaceKey.self] = newValue }
     }
 }
 

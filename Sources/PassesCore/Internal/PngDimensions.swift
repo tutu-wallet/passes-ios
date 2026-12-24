@@ -16,6 +16,11 @@ package func isKeptPassImage(_ bytes: Data, maxPixelCount: Int) -> Bool {
     return !dimensions.exceeds(pixelCount: maxPixelCount)
 }
 
+/// The sides a pass image's header declares, so that a slot can take its shape before the decode.
+package func pngPixelSize(_ bytes: Data) -> (width: Int64, height: Int64)? {
+    readPngDimensions([UInt8](bytes.prefix(pngHeaderLength))).map { ($0.width, $0.height) }
+}
+
 /// Reads the PNG signature and a 13-byte IHDR chunk from the first 29 bytes, decoding nothing.
 /// `nil` for bytes that do not start with both, or that declare a zero side.
 internal func readPngDimensions(_ bytes: [UInt8]) -> PngDimensions? {

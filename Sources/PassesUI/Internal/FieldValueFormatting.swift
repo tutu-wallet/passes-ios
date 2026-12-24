@@ -15,6 +15,21 @@ func formatStyledValue(
     return text?.isEmpty == false ? text : nil
 }
 
+/// The day of `epochMillis` as `locale` writes a medium date in `timeZone`; nil past the year 9999.
+func formatMediumDate(
+    _ epochMillis: Int64, locale: PassLocale, timeZone: TimeZone, cache: FormatterCache = .shared
+) -> String? {
+    // Checked before a formatter sees it: a calendar can count up to a huge year one by one.
+    guard epochMillis >= 0, epochMillis < endOfYear9999Millis else { return nil }
+    let tag = formattingTag(locale)
+    let zone = TimeZone(identifier: timeZone.identifier) ?? timeZone
+    let key = FormatterCache.Key.date(locale: tag, dateStyle: .medium, timeStyle: .none, zone: zone.identifier)
+    let date = Date(timeIntervalSince1970: Double(epochMillis) / 1000)
+    let build = { dateFormatter(tag, .medium, .none, zone) }
+    let text = cache.use(key, build: build) { $0.string(from: date) }
+    return text.isEmpty ? nil : text
+}
+
 /// An identifier rebuilt from the tag's checked parts, so nothing else in a tag reaches a formatter.
 /// An over-long or unreadable tag is the root locale. Calendars and numbering systems come from the lists below.
 private func formattingTag(_ locale: PassLocale) -> String {
@@ -289,3 +304,5 @@ private let digitSystems: Set<String> = [
 private let formattedYears: ClosedRange<Int64> = 1583...9999
 /// Past any two days either side, whatever the zone and offset.
 private let relativeReachMillis: UInt64 = 5 * 86_400_000
+/// 10000-01-01T00:00:00Z.
+private let endOfYear9999Millis: Int64 = 253_402_300_800_000

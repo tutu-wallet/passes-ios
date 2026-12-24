@@ -27,7 +27,7 @@ struct PassDrawingCostTests {
         #expect(cpu < 3000, "cpu=\(cpu)ms")
     }
 
-    /// Eight fields side by side sharing one long Thai value.
+    /// Eight fields, four to a row, sharing one long Thai value.
     @Test @MainActor func aFullRowDrawsWithinBudget() throws {
         let letter = String(try #require(Unicode.Scalar(0x0E01)))
         let pass = try parsed(value: String(repeating: letter, count: 8125), lane: "secondaryFields", count: 8)
@@ -38,9 +38,11 @@ struct PassDrawingCostTests {
     }
 
     @Test func cellsAreGivenTheLookedUpText() {
-        let field = PassField(key: "k", label: "l", value: "v")
-        let found = field.resolved(in: LocalizedStrings(entries: ["l": "Label", "v": "Value"]))
-        #expect(found == PassField(key: "k", label: "Label", value: "Value"))
+        let context = FieldValueContext(locale: PassLocale("en"), timeZone: .gmt, nowEpochMillis: 0)
+        let found = FaceField(
+            PassField(key: "k", label: "l", value: "v"),
+            strings: LocalizedStrings(entries: ["l": "Label", "v": "Value"]), context: context, units: 128)
+        #expect(found.label == "Label" && found.value == "Value")
     }
 
     @MainActor private func draw(_ view: some View) {

@@ -2,7 +2,7 @@
 
 `BoundedImage` decodes PNG with a decoder of the kernel's own, a port of the passes-android one at `b629df0`, so that no platform image codec reads pass image bytes. The bounds and the chunks read are Android's, and `SECURITY.md` states them. The colour-space order and the refusals are Android's too, as in section 6 of its [`TRUST_CLAIMS.md`](https://github.com/tutu-wallet/passes-android/blob/b629df0/passes-ui/TRUST_CLAIMS.md). `docs/adr/passes-ui-6.md` says where a list may draw such an image, and a document's list thumbnail is drawn the same way. This record holds what differs.
 
-- **Surface.** The decoder is package-visible, not public. `BoundedImage` is the only public way in.
+- **Surface.** The decoder is package-visible, not public. `BoundedImage` is the only public way in from bytes; `PassFront` draws a pass's images through the same decode (`passes-ui-10`).
 - **Colour space.** CoreGraphics takes no matrix and curve as numbers. Numbers that match sRGB or Display P3 take the named space; other numbers are written by the kernel into a minimal ICC profile of its own, which the platform reads. No byte of a file's profile reaches it. A number that does not fit the profile's 16.16 fixed point, a gamma that rounds to 0 there, and a profile the platform refuses, are drawn as sRGB.
 - **Cache.** It holds decoded pixels and no image bytes. An entry is found by the SHA-256 of the bytes and the bounds, and weighs its pixels and 1,024 bytes.
 - **Waiting.** A cancelled view stops waiting at once, whether its decode is queued or running. A running decode still finishes and is kept, so slow images ahead in line delay the ones behind them.

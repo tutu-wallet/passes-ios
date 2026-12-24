@@ -47,15 +47,16 @@ Implementations of the public protocols in this package MUST uphold:
   image. Hashes and the signature are over each entry's bytes as shipped. An archive
   read from a stream stops being read once it passes the size cap, whatever
   size the source declares.
-- **Pass images are decoded in Swift.** `BoundedImage` reads PNG with a decoder of the kernel's own
-  (`docs/adr/passes-ui-9.md`), so no platform image codec sees pass image bytes. A source over
-  4096 x 4096 pixels of area or 65,535 on a side is refused from its header. The output is sampled
-  down to the caller's `ImageRenderBounds` and never enlarged, and at most two decodes run at once.
-  The view fits the image, never stretching it, and is at most twice as tall as the width it is
-  offered and twenty times as wide as the height it is offered, so a file's shape cannot take over a
-  layout. Only the chunks that carry the picture are read, inflated no further than the header
-  allows; a colour profile is capped at 256 KiB and read as numbers. The system zlib inflates both,
-  in the app process. No CRC is checked. The image drawn is built from the decoder's own pixels.
+- **Pass images are decoded in Swift.** `BoundedImage`, and `PassFront` through the same decode,
+  read PNG with a decoder of the kernel's own (`docs/adr/passes-ui-9.md`), so no platform image
+  codec sees pass image bytes. A source over 4096 x 4096 pixels of area or 65,535 on a side is
+  refused from its header. The output is sampled down to the caller's `ImageRenderBounds` and never
+  enlarged, and at most two decodes run at once. The view fits the image, never stretching it, and
+  is at most twice as tall as the width it is offered and twenty times as wide as the height it is
+  offered, so a file's shape cannot take over a layout. Only the chunks that carry the picture are
+  read, inflated no further than the header allows; a colour profile is capped at 256 KiB and read
+  as numbers. The system zlib inflates both, in the app process. No CRC is checked. The image drawn
+  is built from the decoder's own pixels.
 - **Bundles of archives are capped at the outer layer.** A `.pkpasses` file is a
   ZIP of ZIPs, and the per-archive limits above bound only one archive.
   `PassBundleReader` applies `BundleConfig` caps (entry count, per-entry and
@@ -117,8 +118,14 @@ Implementations of the public protocols in this package MUST uphold:
     `.strings` limits each time it is read.
   - A back field's value gives at most 64 links, and an address holding an ellipsis, or
     running on to one without white space, is not a link.
-  - The front of a pass draws at most 128 units of a label and 128 of a value, with at most
-    eight fields side by side in a row.
+  - The front of a pass draws at most 128 units of a label and 128 of a value, 64 of a header's
+    and of `logoText`, with three header fields, four secondary or auxiliary fields to a row and a
+    line limit on every issuer text but a code's `altText`, which is at most 256 units and wraps
+    inside the code's panel.
+  - The front draws at most 2,048 units of a pass's labels, values and `logoText` in all, in
+    reading order: later fields are cut short, then left out, and an ellipsis under the last row
+    says that some were. A host that wants all of them lists `pass.frontFields`. The signed name,
+    the badge, the expired label and the code are outside that count.
   - Storage refuses a pass whose text is over 4 MiB and holds the default limits on rows as
     they load: names and values are shortened, an over-long barcode message is emptied, a row
     keeps its first 256 fields and four currency codes, values past the total are shortened,
@@ -173,7 +180,20 @@ Implementations of the public protocols in this package MUST uphold:
   keys (`formatFieldValue`) is Foundation's text for an instant or a number this package parsed,
   with at most the pass's three currency letters, and `FieldLinkScanner.scanFieldValue` gives it
   no links, so a date such as `2026-12-05` is not offered as a phone number. `PassFront` and
-  `PassBack` format nothing yet.
+  `PassBack` print values through it.
+- **The face.** `PassFront` draws the issuer's colours, text and images (`passes-ui-10`), clipped
+  to its rounded shape, where they take no tap outside it. Four things on it are the kernel's, each
+  in a slot no issuer text enters and no image is drawn over: the signature badge, the line with the
+  signed `organizationName`, the expired or voided label and the code on its white panel. The one
+  image under them is the background of an event ticket with no strip, which lies under the whole
+  face; the code's panel is opaque over it. An expired or
+  voided pass is washed: the host's wash pair in place of the pass's colours, images without their
+  colours, no background, and a dated label on a row of its own above the header. Which images draw
+  never depends on signature status. Issuer artwork and text can still depict a badge, a chip, a
+  seal or a code elsewhere on the face; what bounds that is where the real ones sit, and the status
+  in words off the face. The signed name's line wears the issuer's colours, so a file can make it
+  hard to read; the badge is the statement that counts, and it is outlined where the face would
+  hide its shape.
 
 ## What a host must do
 
@@ -203,12 +223,12 @@ bounds set there apply in full, with the tests a host owes. `docs/adr/passes-ui-
      pixels or colour reaches outside it, nor does its touch area, and nothing is stated by the tile alone.
   5. Each item opens a detail surface. A pass's states its signature status in words; any other
      item's shows the host's "Pass type" row.
-- **Draw pass images and list thumbnails only through `BoundedImage`.** A host decodes their bytes
-  with no platform image codec or image loader of its own. A host that keeps a `PassImageCache`
-  clears it once a deleted entry's row and its removal sheet have both left the screen: the cache
-  holds decoded pixels, in memory only, until then, and the kernel cannot see a deletion. A view holds
-  its own image for as long as it lives, after `clear()` too. On an import surface and an after-save
-  surface the host uses no cache it keeps.
+- **Draw pass images and list thumbnails only through `BoundedImage`, or leave a pass's to
+  `PassFront`.** A host decodes their bytes with no platform image codec or image loader of its
+  own. A host that keeps a `PassImageCache` clears it once a deleted entry's row and its removal
+  sheet have both left the screen: the cache holds decoded pixels, in memory only, until then, and
+  the kernel cannot see a deletion. A view holds its own image for as long as it lives, after
+  `clear()` too. On an import surface and an after-save surface the host uses no cache it keeps.
 - **Off the list, two surfaces may draw an entry's tile:** a window that asks whether to remove
   that entry, and a confirm that lists the passes of a bundle. Conditions 1 to 4 hold there, and a
   bundle confirm's tiles show no image from the file.
@@ -306,10 +326,17 @@ bounds set there apply in full, with the tests a host owes. `docs/adr/passes-ui-
   nothing the host writes says what the code does or vouches for it.
   `BarcodeCreateConfirmSheet` meets C4 through `init(payload:format:...)` only. All the bounds
   in [`docs/adr/passes-ui-8.md`](docs/adr/passes-ui-8.md) apply.
-- **Give the code panel a bounded width and no height bound, in a vertical scroll.** A height
-  bound cuts the readback, and a tighter one shrinks the code.
-- **Known residual: `PassFront` does not clip its content to its shape.** Marks stacked in a
-  pass field can be drawn over a host's row beside it. The host clips `PassFront` to its shape.
+- **Give the code panel, `PassFront`, `PassBack` and `PassImportConfirm` a bounded width and no
+  height bound, in a vertical scroll.** A height bound cuts text, a readback or a code. A view
+  under the face that takes all the height it is offered, a scroll view or a colour in the same
+  column, counts as a height bound. The back's height is an estimate until it has been scrolled
+  through, so a host does not measure it or size a sheet by it.
+- **Give `PassFront` the current time and the user's time zone.** `nowEpochMillis` decides the
+  expired state and relative dates, and the environment's `timeZone` the day dates print as. A host
+  never passes either from a pass. It turns `showExpiredOverlay` off only where its own surface
+  states that the pass has expired or is void, and never by signature status.
+- **A display face is the host's own font, with no colour glyphs.** Its predicate is true to what
+  the font draws; the kernel does not check it.
 
 ## Reporting a vulnerability
 

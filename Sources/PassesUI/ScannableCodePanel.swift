@@ -21,7 +21,7 @@ public struct ScannableCodePanel: View {
             codeDescription: Self.codeDescription(format: card.format, encoded: image != nil)
         ) {
             if let image {
-                codeImage(image)
+                PolicyRaster(image: image, format: card.format)
             }
         }
     }
@@ -32,18 +32,6 @@ public struct ScannableCodePanel: View {
         let minimum = format.minRenderSize
         guard format == .pdf417, let image, image.width > 0, image.height > 0 else { return minimum }
         return (minimum.0, minimum.0 * CGFloat(image.height) / CGFloat(image.width))
-    }
-
-    @ViewBuilder
-    private func codeImage(_ image: CGImage) -> some View {
-        let raster = CodeRaster(image: image)
-        switch card.format.renderPolicy {
-        // The bars of a 1D symbol carry nothing vertically, so they fill the slot.
-        case .stretchToWidth:
-            raster
-        case .fitSquare, .fitToWidth:
-            raster.aspectRatio(contentMode: .fit)
-        }
     }
 
     static func codeDescription(format: ScannableFormat, encoded: Bool) -> String {

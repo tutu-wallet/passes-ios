@@ -16,8 +16,7 @@ decoder reads holds one, which a test pins. Trees that differ in shape refuse th
 
 ## Differences
 
-- `PassFront` and `PassBack` apply no formatting key yet and draw no new field; hosts have the
-  formatter (below).
+- `PassFront` and `PassBack` print values through the formatter below (`passes-ui-10`).
 - `expirationDate` also takes an offset without a colon (`+0530`), which common tools write and
   Android refuses.
 - A pass stored earlier keeps its number text as it was then, such as `12.5`, until imported again.
