@@ -25,10 +25,13 @@ func plausibleRgb(_ matrix: [Float], _ transfer: PngTransfer) -> PngColorSpace? 
     let values = matrix.map(Double.init)
     // Display colorants sit well inside 2; white may differ from D50 by rounding in a profile.
     guard values.count == 9, values.allSatisfy({ $0.isFinite && abs($0) <= 2.0 }) else { return nil }
-    let whiteIsD50 = (0..<3).allSatisfy { abs(values[$0] + values[$0 + 3] + values[$0 + 6] - d50[$0]) <= 0.05 }
+    let whiteIsD50 = (0..<3).allSatisfy { row in
+        let white: Double = values[row] + values[row + 3] + values[row + 6]
+        return abs(white - d50[row]) <= 0.05
+    }
     let columns = (0..<3).map { Array(values[($0 * 3)..<($0 * 3 + 3)]) }
     // A colorant with no luminance has no chromaticity.
-    let luminous = columns.allSatisfy { $0[1] > 0 && $0[0] + $0[1] + $0[2] > 0 }
+    let luminous = columns.allSatisfy { $0[1] > 0 && $0.reduce(0, +) > 0 }
     guard whiteIsD50, luminous, Matrix3(columns: columns).inverse() != nil, isIncreasing(transfer) else { return nil }
     return .rgb(toXyzD50: matrix, transfer: transfer)
 }
