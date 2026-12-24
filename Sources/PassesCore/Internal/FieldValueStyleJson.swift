@@ -21,7 +21,7 @@ private func booleanField(_ obj: [String: Any], _ name: String) -> Bool {
     return number.boolValue
 }
 
-private let dateStyleMap: [String: DateStyle] = [
+let dateStyleMap: [String: DateStyle] = [
     "PKDateStyleNone": .none,
     "PKDateStyleShort": .short,
     "PKDateStyleMedium": .medium,
@@ -29,7 +29,7 @@ private let dateStyleMap: [String: DateStyle] = [
     "PKDateStyleFull": .full,
 ]
 
-private let numberStyleMap: [String: NumberStyle] = [
+let numberStyleMap: [String: NumberStyle] = [
     "PKNumberStyleDecimal": .decimal,
     "PKNumberStylePercent": .percent,
     "PKNumberStyleScientific": .scientific,

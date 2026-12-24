@@ -18,10 +18,17 @@ Stricter, so that a bundle that lost or changed something is not reported as com
   checksums, and the end record must agree. Android does not read the directory.
 - Names that are equal as Swift strings are duplicates, so two Unicode spellings of one name are
   refused. Directory names may not repeat either.
-- A bundle is one archive. The bytes of an end record, a ZIP64 end record or a ZIP64 locator may
-  not occur in the central directory or in the end record itself. Only NUL and white space (00,
-  09, 0A, 0D, 20) may follow it, up to 65,535 bytes with its comment. An entry's own content is
-  not searched, since a stored inner archive holds such bytes.
+- The central directory and end record describe one archive. The signatures of an end record, a
+  ZIP64 end record and a ZIP64 locator may not occur in a central header, its name, extra field,
+  comment and attributes included, or in an end record that a comment or padding follows. A central
+  header's CRC-32, sizes and offset may spell them, since a reader that searches from the end meets
+  the real end record first, with two exceptions for the locator. Its signature may not be 20 bytes
+  before the end record, where such a reader looks for one. Nowhere in a central header, those
+  fields included, may it be followed by disk number 0 and a disk total of 1, since a reader may
+  follow such a locator wherever it finds it. Only NUL and white space (00, 09, 0A, 0D, 20) may
+  follow the end record, up to 65,535 bytes with its comment. An entry's own content is not
+  searched, since a stored inner archive holds such bytes, so this says nothing of a reader that
+  takes a record found there.
 - The two headers of an entry must agree on the UTF-8 flag, and a Unicode path extra field must
   repeat the header's name. A UTF-8 name without the flag is accepted.
 - A name longer than 1,024 bytes, with a control character (00 to 1F, 7F) or with a leading byte

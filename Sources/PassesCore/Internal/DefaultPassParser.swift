@@ -261,7 +261,7 @@ private func lprojStringsLocale(_ name: String) -> String? {
     return locale
 }
 
-private let roleByBasename: [String: ImageRole] = [
+let roleByBasename: [String: ImageRole] = [
     "logo.png": .logo,
     "logo@2x.png": .logoRetina,
     "logo@3x.png": .logoSuperRetina,

@@ -73,6 +73,87 @@ struct PassTextBoundsTests {
         #expect(await repo.loadArchiveBytes(id: id) == .success(value: archive))
     }
 
+    @Test func aPassShortenedAsItLoadedIsEncodedAsLoaded() async throws {
+        let long = String(repeating: "n", count: Self.name + 50)
+        let value = String(repeating: "word ", count: Self.value)
+        let field = PassField(key: long, label: long, value: value)
+        let table = [PassLocale("en"): LocalizedStrings(entries: ["k": value])]
+        let (stored, _, _) = try await roundTrip(pass(serial: long, field: field, locales: table))
+        guard case .success(let data, true) = PassEncoder.encode(stored.pass),
+            case .success(let parsed) = PassParserFactory.create().parse(source: .bytes(data))
+        else {
+            Issue.record("a loaded pass should encode and parse")
+            return
+        }
+        #expect(parsed.pass == stored.pass)
+    }
+
+    private func expectExportable(_ pass: Pass, _ label: String) {
+        #expect(PassEncoder.encode(pass) != .unrepresentable, "\(label)")
+    }
+
+    /// Rows of each kind the storage tests make, none of which may be refused as unrepresentable.
+    @Test func noStoredRowIsUnrepresentable() async throws {
+        let long = String(repeating: "n", count: Self.name + 50)
+        let value = String(repeating: "word ", count: Self.value)
+        let jamo = String(repeating: "\u{1100}", count: 32) + "\u{1161}\u{1100}"
+        let flags = String(repeating: "\u{1F1E6}", count: 4200)
+        let breaks = String(repeating: "\n", count: 200)
+        let many = Dictionary(uniqueKeysWithValues: (0...ParserConfig.defaultMaxStringsEntries).map { ("k\($0)", "v") })
+        let codes = ["AAA", "BBB", "CCC", "DDD", "EEE"].map {
+            PassField(key: $0, value: "1", valueStyle: FieldValueStyle(currencyCode: $0))
+        }
+        let rows: [(String, Pass)] = [
+            (
+                "long names",
+                pass(serial: long, organization: long, field: PassField(key: long, label: long, value: value))
+            ),
+            (
+                "unknown charset",
+                pass(barcode: Barcode(format: .qr, message: "n\u{E9}e", messageEncoding: "Shift_JIS", altText: long))
+            ),
+            ("long charset name", pass(barcode: Barcode(format: .qr, message: "m", messageEncoding: long))),
+            ("emptied message", pass(barcode: Barcode(format: .aztec, message: value, messageEncoding: "utf-8"))),
+            ("jamo", pass(serial: jamo, organization: jamo, field: PassField(key: jamo, label: jamo, value: jamo))),
+            ("jamo table", pass(locales: [PassLocale("en"): LocalizedStrings(entries: ["v": jamo])])),
+            ("flags", pass(field: PassField(key: "k", value: flags))),
+            (
+                "over the total",
+                backPass((0..<20).map { PassField(key: "k\($0)", label: breaks, value: value) })
+            ),
+            ("currency codes", backPass(codes)),
+            (
+                "over-cap tables",
+                pass(locales: [
+                    PassLocale("de"): LocalizedStrings(entries: many),
+                    PassLocale(long): LocalizedStrings(entries: ["k": "v"]),
+                    PassLocale("fr"): LocalizedStrings(entries: [value: "v", "k": value, "kept": "\u{1}\u{0}"]),
+                ])
+            ),
+        ]
+        for (label, row) in rows {
+            expectExportable(try await roundTrip(row).0.pass, label)
+        }
+    }
+
+    /// Values no release writes, put straight into the row.
+    @Test func aStoredRowWithUnknownValuesIsExportable() async throws {
+        let (repo, queue) = try open()
+        guard case .success(let id) = await upsert(pass(), repo) else { throw Failed() }
+        let json = """
+            {"type":"later","serialNumber":"S","description":"D","organizationName":"O","voided":false,
+            "foreground":-1,"background":16777216,"label":2147483647,"header":[],"primary":[],"secondary":[],
+            "auxiliary":[],"backFields":[{"key":"k","value":"v","textAlignment":"later",
+            "valueStyle":{"dateStyle":"later","currencyCode":"usd"}}],
+            "barcode":{"format":"later","message":"m","messageEncoding":"later"},"transitType":"later"}
+            """
+        try await queue.write { db in
+            try db.execute(sql: "UPDATE passes SET pass_json = ? WHERE id = ?", arguments: [Data(json.utf8), id.value])
+        }
+        guard case .success(let stored) = await repo.load(id: id) else { throw Failed() }
+        expectExportable(stored.pass, "unknown values")
+    }
+
     @Test func textAtTheCapsIsLeftAlone() async throws {
         let name = String(repeating: "n", count: Self.name)
         let value = String(repeating: "v", count: Self.value)

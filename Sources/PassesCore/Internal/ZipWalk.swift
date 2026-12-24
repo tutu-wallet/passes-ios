@@ -46,6 +46,8 @@ internal final class ZipWalk {
     private let inflater = RawInflater()
     private var output = [UInt8](repeating: 0, count: ArchiveByteReader.capacity)
     private var records: [Record] = []
+    /// The last 20 bytes of the newest central header, where a ZIP64 locator would be looked for.
+    private var directoryTail: [UInt8] = []
     private var names: Set<String> = []
     private var fileCount = 0
     private var directoryCount = 0
@@ -317,7 +319,13 @@ internal final class ZipWalk {
             Int64(compressedSize) == record.compressedSize, Int64(size) == record.size,
             Int64(offset) == record.offset
         else { throw ZipRejection.centralDirectoryMismatch }
-        try refuseEndSignatures(in: fixed + name + extra + comment)
+        // The checksum, sizes and offset may spell an end signature; the other fields may not.
+        var searched = fixed
+        for field in [12..<24, 38..<42] { searched.replaceSubrange(field, with: repeatElement(0, count: field.count)) }
+        try refuseEndSignatures(in: searched + name + extra + comment)
+        let header = fixed + name + extra + comment
+        try refuseLocator(in: header)
+        directoryTail = Array(header.suffix(20))
     }
 
     /// Tools that search backwards from the end of the file must find the one real end record.
@@ -326,6 +334,15 @@ internal final class ZipWalk {
         if bytes.indices.dropLast(3).contains(where: { bytes[$0] == 0x50 && ends.contains(Self.u32(bytes, $0)) }) {
             throw ZipRejection.centralDirectoryMismatch
         }
+    }
+
+    /// A locator for disk 0 of 1 may be followed wherever it stands, unsearched fields included.
+    private func refuseLocator(in header: [UInt8]) throws {
+        let found = header.indices.dropLast(19).contains {
+            header[$0] == 0x50 && Self.u32(header, $0) == Signature.zip64Locator && Self.u32(header, $0 + 4) == 0
+                && Self.u32(header, $0 + 16) == 1
+        }
+        if found { throw ZipRejection.centralDirectoryMismatch }
     }
 
     private func verifyEndRecord(at directoryStart: Int64) throws {
@@ -345,7 +362,12 @@ internal final class ZipWalk {
             Int64(offset) == directoryStart
         else { throw ZipRejection.centralDirectoryMismatch }
         let comment = try reader.take(Int(Self.u16(fixed, 16)))
-        try refuseEndSignatures(in: fixed + comment)
+        if directoryTail.count == 20, Self.u32(directoryTail, 0) == Signature.zip64Locator {
+            throw ZipRejection.centralDirectoryMismatch
+        }
+        // Without a comment or padding, a search from the end cannot start inside the record.
+        let padded = try reader.fill(1) > 0
+        if !comment.isEmpty || padded { try refuseEndSignatures(in: fixed + comment) }
         try consumePadding(atMost: Int(UInt16.max) - comment.count)
     }
 

@@ -302,7 +302,7 @@ private func intExact(_ number: NSNumber) -> Int? {
     return d == d.rounded() ? number.intValue : nil
 }
 
-private let styleKeyToType: [String: PassType] = [
+let styleKeyToType: [String: PassType] = [
     "boardingPass": .boardingPass,
     "eventTicket": .eventTicket,
     "coupon": .coupon,
@@ -322,21 +322,21 @@ private let knownNonStyleObjectKeys: Set<String> = [
     "nfc", "personalization", "personalizationToken", "userInfo", "semantics", "barcode",
 ]
 
-private let barcodeFormatMap: [String: BarcodeFormat] = [
+let barcodeFormatMap: [String: BarcodeFormat] = [
     "PKBarcodeFormatQR": .qr,
     "PKBarcodeFormatPDF417": .pdf417,
     "PKBarcodeFormatAztec": .aztec,
     "PKBarcodeFormatCode128": .code128,
 ]
 
-private let textAlignmentMap: [String: TextAlignment] = [
+let textAlignmentMap: [String: TextAlignment] = [
     "PKTextAlignmentLeft": .left,
     "PKTextAlignmentCenter": .center,
     "PKTextAlignmentRight": .right,
     "PKTextAlignmentNatural": .natural,
 ]
 
-private let transitTypeMap: [String: TransitType] = [
+let transitTypeMap: [String: TransitType] = [
     "PKTransitTypeAir": .air,
     "PKTransitTypeBoat": .boat,
     "PKTransitTypeBus": .bus,

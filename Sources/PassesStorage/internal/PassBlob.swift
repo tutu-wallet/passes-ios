@@ -72,6 +72,11 @@ enum PassBlob {
             transitType = pass.type == .boardingPass ? pass.transitType?.dbValue : nil
         }
 
+        /// Nil for a value outside 24 bits, which the parser never gives.
+        private func color(_ rgb: Int32?) -> ColorValue? {
+            rgb.flatMap { (0...0xFF_FFFF).contains($0) ? ColorValue(rgb: $0) : nil }
+        }
+
         func toPass() -> Pass {
             var room = ParserConfig.defaultMaxFields
             func kept(_ fields: [FieldDTO]) -> [PassField] {
@@ -90,9 +95,9 @@ enum PassBlob {
                 expirationDate: expirationEpochMs.map(PassInstant.init(epochMillis:)),
                 voided: voided,
                 colors: PassColors(
-                    foreground: foreground.map(ColorValue.init(rgb:)),
-                    background: background.map(ColorValue.init(rgb:)),
-                    label: label.map(ColorValue.init(rgb:))
+                    foreground: color(foreground),
+                    background: color(background),
+                    label: color(label)
                 ),
                 frontFields: PassFields(
                     header: kept(header),
