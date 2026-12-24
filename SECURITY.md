@@ -160,6 +160,11 @@ Implementations of the public protocols in this package MUST uphold:
   of a block. All of it stays under iOS Data Protection.
 - **Confirmation gating.** Outbound URL / phone / email actions parsed out
   of a pass require explicit user confirmation before launch.
+- **Formatted values are never scanned for links.** A value formatted by its date or number
+  keys (`formatFieldValue`) is Foundation's text for an instant or a number this package parsed,
+  with at most the pass's three currency letters, and `FieldLinkScanner.scanFieldValue` gives it
+  no links, so a date such as `2026-12-05` is not offered as a phone number. `PassFront` and
+  `PassBack` format nothing yet.
 
 ## What a host must do
 
@@ -225,6 +230,13 @@ bounds set there apply in full, with the tests a host owes. `docs/adr/passes-ui-
   - A screen that shows a pass straight after its save opens only then, only for the one pass
     that save stored, and leads only to its detail screen or out. "Saved" is said in words, never
     by a tick. An explanation control there shows at every status or not at all.
+- **Draw a formatted value as any other issuer text.** A host that lists fields in its own rows
+  takes a back field's text and links together from `FieldLinkScanner.scanFieldValue`, and never
+  scans `formatFieldValue`'s result. Neither isolates or cuts the text: the host applies `links`
+  to `text` first, then puts bidi isolates around the result, clips it to its row and bounds its
+  length. It builds a `FieldValueContext` once per screen from the current time and the user's
+  locale and time zone, never ones a pass supplies, and does not scan long values again at every
+  redraw.
 - **The import question vouches for nothing.** The screen that puts
   `DocumentImporter.import`'s question to the user shows a document before it
   is stored, so before any "Pass type" row. Nothing the host draws there reads

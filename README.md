@@ -32,15 +32,15 @@ UI target) so the logic stays testable without a UI host.
 | `PassesPDFUI` | SwiftUI document views |
 | `PassesStorage` | GRDB-backed, device-only encrypted persistence (iOS Data Protection) |
 | `PassesUICore` | UI identity primitives and pass-display logic |
-| `PassesUI` | SwiftUI pass / scannable-card views |
+| `PassesUI` | SwiftUI pass / scannable-card views, and the one formatter for field values (`formatFieldValue`, `FieldLinkScanner.scanFieldValue`) |
 
 ## What a parsed pass holds
 
 All five PKPASS types, with front and back fields, each value as the file writes it and its
 formatting keys, the barcode, `logoText`, a boarding pass's transit type, every locale's strings,
 and the PNG images at the root and under `<locale>.lproj/` (`Pass.pickImage` chooses one).
-`PassFront` and `PassBack` draw no pass image yet, and do not yet apply the formatting keys or
-draw `logoText` or the transit type.
+`formatFieldValue` applies the date, number and currency keys. `PassFront` and `PassBack` draw
+no pass image yet, and do not yet call it or draw `logoText` or the transit type.
 
 ## Security
 

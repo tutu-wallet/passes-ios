@@ -67,6 +67,18 @@ public enum FieldLinkScanner {
 
     private static let mirrorLabels: Set<String> = ["www", "m", "mb", "mobile"]
 
+    /// `formatFieldValue`'s text with its links, none where the style formatted it. A host marks `links` on `text`
+    /// first and puts bidi isolates around the result: a mark added inside `text` would move the offsets.
+    public static func scanFieldValue(
+        _ field: PassField, strings: LocalizedStrings, context: FieldValueContext, source: SourceField
+    ) -> ScannedFieldValue {
+        if let formatted = formatStyledValue(field.value, style: field.valueStyle, context: context) {
+            return ScannedFieldValue(text: formatted, links: [])
+        }
+        let text = strings.lookupOrSelf(field.value)
+        return ScannedFieldValue(text: text, links: scan(text, source: source))
+    }
+
     public static func scan(_ fieldValue: String, source: SourceField) -> [LinkSpan] {
         // Limits are applied before the text is compared.
         if containsFieldHazard(fieldValue) || !TextBounds.hasBoundedMarkRuns(fieldValue) { return [] }
@@ -291,17 +303,18 @@ private struct ClaimedRanges {
     }
 }
 
-/// One detected link in a back-field value. `start` and `endExclusive` are UTF-16
-/// code-unit offsets (`NSString` / `NSRange` units), not `Character` counts: a CRLF
-/// is one `Character` but two offsets.
-///
-/// The memberwise initializer is internal (Swift's default for a `public` struct), so
-/// consumers can only obtain a `LinkSpan` from `FieldLinkScanner.scan`, which guarantees
-/// the target survived validation.
+/// One detected link; `start` and `endExclusive` are UTF-16 offsets, not `Character` counts. Only
+/// `FieldLinkScanner` makes one (the initializer is internal), so its target survived validation.
 public struct LinkSpan: Sendable, Equatable {
     public let start: Int
     public let endExclusive: Int
     public let intent: SecurityIntent
+}
+
+/// A field value's text and the links in it, from `FieldLinkScanner.scanFieldValue`; link offsets index `text`.
+public struct ScannedFieldValue: Sendable, Equatable {
+    public let text: String
+    public let links: [LinkSpan]
 }
 
 // MARK: - Regex helpers

@@ -1,5 +1,5 @@
 /// A field's formatting keys: the date keys for an ISO 8601 date-time with an offset, the number keys for a number.
-/// Kept as the file states them, with the value unchanged; nothing in this package applies them yet.
+/// Kept as the file states them, with the value unchanged; `formatFieldValue` in PassesUI applies them.
 public struct FieldValueStyle: Sendable, Equatable {
     public let dateStyle: DateStyle
     public let timeStyle: DateStyle
