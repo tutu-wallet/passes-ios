@@ -22,7 +22,7 @@ UI target) so the logic stays testable without a UI host.
 
 | Target | Purpose |
 |---|---|
-| `PassesCore` | Domain types, the `PassParser` trust-claim surface, pkpass signature verification (swift-certificates), the `ZipStreamReader` and `PassBundleReader` archive readers (`zip-reader-1`), `ZipStreamWriter` (`zip-writer-1`) and `PassEncoder`, which writes a parsed pass as an unsigned `.pkpass` |
+| `PassesCore` | Domain types, the `PassParser` trust-claim surface, the PNG decoder, pkpass signature verification (swift-certificates), the `ZipStreamReader` and `PassBundleReader` archive readers (`zip-reader-1`), `ZipStreamWriter` (`zip-writer-1`) and `PassEncoder`, which writes a parsed pass as an unsigned `.pkpass` |
 | `PassesBarcode` | Bounded barcode decode (Vision) over still images and camera frames |
 | `PassesImageDecode` | Shared header-gated bounded decode mechanism (no public product) |
 | `PassesImage` | In-process bounded image decode-and-retain (`image-decode-1`) |
@@ -32,15 +32,16 @@ UI target) so the logic stays testable without a UI host.
 | `PassesPDFUI` | SwiftUI document views |
 | `PassesStorage` | GRDB-backed, device-only encrypted persistence (iOS Data Protection) |
 | `PassesUICore` | UI identity primitives and pass-display logic |
-| `PassesUI` | SwiftUI pass / scannable-card views, and the one formatter for field values (`formatFieldValue`, `FieldLinkScanner.scanFieldValue`) |
+| `PassesUI` | SwiftUI pass / scannable-card views, `BoundedImage` with its `PassImageCache`, and the one formatter for field values (`formatFieldValue`, `FieldLinkScanner.scanFieldValue`) |
 
 ## What a parsed pass holds
 
 All five PKPASS types, with front and back fields, each value as the file writes it and its
 formatting keys, the barcode, `logoText`, a boarding pass's transit type, every locale's strings,
 and the PNG images at the root and under `<locale>.lproj/` (`Pass.pickImage` chooses one).
-`formatFieldValue` applies the date, number and currency keys. `PassFront` and `PassBack` draw
-no pass image yet, and do not yet call it or draw `logoText` or the transit type.
+`formatFieldValue` applies the date, number and currency keys. `BoundedImage` draws one image,
+decoded by the kernel's own PNG decoder (`passes-ui-9`). `PassFront` and `PassBack` draw no pass
+image yet, and do not yet call the formatter or draw `logoText` or the transit type.
 
 ## Security
 

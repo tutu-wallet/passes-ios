@@ -1,9 +1,7 @@
 import Foundation
 
-/// Decoded PNG canvas dimensions read from the IHDR chunk. Both fields are widened to `Int64`
-/// because PNG's IHDR encodes width and height as unsigned 32-bit integers; a signed 32-bit
-/// `Int` would mis-classify any value with the high bit set as negative and a subsequent
-/// `width * height` would overflow before the resource-limit check ran.
+/// The sides an IHDR chunk declares: unsigned 32-bit values, widened so that the high bit does not
+/// read as a sign.
 internal struct PngDimensions: Equatable {
     let width: Int64
     let height: Int64
@@ -30,7 +28,8 @@ internal func readPngDimensions(_ bytes: [UInt8]) -> PngDimensions? {
     return (width == 0 || height == 0) ? nil : PngDimensions(width: width, height: height)
 }
 
-private func readU32BigEndian(_ b: [UInt8], _ off: Int) -> Int64 {
+/// The unsigned 32-bit value at `off`; the caller has checked that four bytes are there.
+func readU32BigEndian(_ b: [UInt8], _ off: Int) -> Int64 {
     let b0 = Int64(b[off]) & 0xFF
     let b1 = Int64(b[off + 1]) & 0xFF
     let b2 = Int64(b[off + 2]) & 0xFF
@@ -43,4 +42,4 @@ private let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0
 private let ihdrStart: [UInt8] = [0, 0, 0, 13] + Array("IHDR".utf8)
 private let ihdrWidthOffset = 16
 private let ihdrHeightOffset = 20
-private let pngHeaderLength = 29
+let pngHeaderLength = 29

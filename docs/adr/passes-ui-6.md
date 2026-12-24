@@ -8,7 +8,7 @@ It is the iOS anchor for Android's [`SCANNABLE_CARD_THREAT_MODEL.md`](https://gi
 
 - **List item:** one entry in a host's list, in whatever shape the host draws it.
 - **Class label:** the host's own name for an item's class ("PDF", "QR CODE"), distinct from any name the user or the file supplies.
-- **Pass tile:** the one bounded, clipped region of a pass's item that may show a colour from the pass file.
+- **Pass tile:** the one bounded, clipped region of a pass's item that may show an image and a colour from the pass file.
 - **Pass mark:** the host's mark for the class "pass", condition 3.
 
 ## The host's list
@@ -23,19 +23,24 @@ A list may interleave the classes or keep each in its own section. An archive, o
    - It is visible without interaction, at 3:1 contrast or better against the surface it sits on, in every appearance.
    - It is drawn in host colours on the host's surface, with host surface between it and the pass tile on every side, at a position that holds only host-drawn content on every item of every class. No supplied text displaces or covers it.
    - It may be hidden from VoiceOver. Either way, the item's accessibility label names its `PassType`, in words the host uses for no other class.
-4. **No item draws an image, a page or a code.** Not from a pass file, a document, a payload or a pass's barcode, and not one the user picks to decorate an item. `CompactCodeView` is for a small preview off the list, or a code form's own code (`SECURITY.md`). A pass item may have a pass tile, and an item of another class a tile of its own:
-   - *What a tile shows.* One of the colours `passes-ui-7` allows, with at most a letter or a glyph on it. The letter may come from the item's title. Both are decoration: no class, identity or state, expiry included, is carried by a tile alone.
-   - *Where.* Each tile has a size and position fixed by the host, the same on every item of its class. No colour from the pass file, or derived from it, reaches outside the pass tile, and it is the same at every signature status.
+4. **No item draws artifact imagery, one image in a pass tile apart.** No item draws a page or a code, a document's stored thumbnail, or an image from a document or a payload, and none draws an image the user picks to decorate it. `CompactCodeView` is for a small preview off the list, or a code form's own code (`SECURITY.md`). A pass item may have a pass tile, and an item of another class a tile of its own:
+   - *What a tile shows.* One of the colours `passes-ui-7` allows, with at most a letter or a glyph on it. The letter may come from the item's title. A pass tile may show one image from the pass file on that colour. All of it is decoration: no class, identity or state, expiry included, is carried by a tile alone.
+   - *The pass tile's image.* It is taken from the pass file alone and is the same at every signature status. It is drawn by the kernel's `BoundedImage` and by nothing else: the host hands its bytes to no platform image codec and no image loader. `BoundedImage` reads PNG only, in Swift (`passes-ui-9`).
+   - *Its bounds.* The host passes `ImageRenderBounds` near twice the tile's size in pixels.
+   - *The cache.* A host that keeps a `PassImageCache` clears it once a deleted entry's row and its removal sheet have both left the screen.
+   - *Where.* Each tile has a size and position fixed by the host, the same on every item of its class. No pixel or colour from the pass file, or derived from it, reaches outside the pass tile, and both are the same at every signature status. The tile's touch area stays inside it too.
    - *What stays outside.* The pass mark, the class label, the item's text and its controls sit on the host's surface in host colours.
 5. **The detail surface states what the item is.** A user-created or document item opens a detail surface that carries the host's "Pass type" row or the kernel's own caption. A pass item opens a detail surface that states its signature status in words: on `PassFront`'s badge, or in the words of `signatureStatusWords` under the bounds in `SECURITY.md`.
 
 **Why a pass mark.** A pass item shows the issuer's text and may wear the issuer's colour. Without a mark, a pass is told apart only by what it lacks, and issuer content can supply that. The mark is the one part of the item that nothing in the file can draw, move or remove.
 
-**What stays possible.** A title can print a class word, verified wording or another organisation's name, a pass tile can wear that organisation's colour, and an unsigned pass looks on the list like the signed one it copies. The host draws no verified mark there for it to imitate, a signed and an unsigned pass render the same item, and only the detail surface tells them apart. A document that is a picture of a pass keeps its class label and has no pass mark.
+**What stays possible.** A title can print a class word, verified wording or another organisation's name, a pass tile can wear that organisation's colour, and an unsigned pass looks on the list like the signed one it copies. The host draws no verified mark there for it to imitate, a signed and an unsigned pass render the same item, and only the detail surface tells them apart. A document that is a picture of a pass keeps its class label and has no pass mark. A pass tile's image can draw a tick, a seal, a code or another organisation's logo: the list does not tell an unsigned pass wearing one from the signed original, and a code drawn there can be presented without the detail surface being opened.
 
 ### Where iOS is stricter than Android
 
-Android lets a pass tile show one image from the pass file, and a document tile the document's stored thumbnail. That exception rests on a decoder of its own that reads PNG and nothing else. The iOS kernel has no such decoder, so neither image is allowed here. Allowing one amends this record.
+Android also lets a document tile show the document's stored thumbnail. It is not allowed here. Allowing it amends this record.
+
+Android lets a pass tile's image take `ImageRenderBounds.Default` or tighter. Here a tile never takes `.default`: a view holds its decoded image for as long as it lives, outside any cache and after `clear()`, and at `.default` that is up to 14.7 MB a tile. Allowing it amends this record.
 
 ## A tile off the list
 
@@ -46,8 +51,8 @@ Two surfaces that are not lists may show an entry with its tile:
 
 Every entry on either meets conditions 1 to 4, class label and pass mark included, and the colour rules of `passes-ui-7`. The tile's size and position are the surface's own, the same for every entry of a class. Condition 5 is not asked, because nothing on an entry there opens it. On both, supplied text is bidi-isolated and clipped to its own lines, and neither covers nor displaces the question or its answers. The question carries no supplied text and is the same for every entry of a class.
 
-- *Removal sheet.* It is a window of its own, no part of the surface under it.
-- *Bundle confirm.* Every pass it would save has a row, reached by scrolling at most. It shows no pass's face, so it is no import surface, and its rows state no status. The host may say that the bundle holds passes that are unverified, or that would replace a stored pass of a better status. It never says or implies that any is verified or comes from the organisation it names, and draws no mark of approval anywhere on the surface.
+- *Removal sheet.* It is a window of its own, no part of the surface under it. Where its tile draws from a `PassImageCache`, it counts as a row of the entry: the cache is cleared after it has gone too.
+- *Bundle confirm.* Every pass it would save has a row, reached by scrolling at most. It shows no pass's face, so it is no import surface, and its rows state no status. A row's tile takes a colour as a pass tile does, and shows no image from the file, so none is decoded before the user answers. The host may say that the bundle holds passes that are unverified, or that would replace a stored pass of a better status. It never says or implies that any is verified or comes from the organisation it names, and draws no mark of approval anywhere on the surface.
 
 Any other surface that draws a tile, or an entry there that opens something, amends this record.
 

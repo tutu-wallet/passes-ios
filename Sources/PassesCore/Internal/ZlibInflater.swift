@@ -1,7 +1,7 @@
 import zlib
 
-/// Raw DEFLATE over the system zlib, which reports exactly how much input the stream used.
-internal final class RawInflater {
+/// Inflate over the system zlib, which reports exactly how much input the stream used.
+internal final class ZlibInflater {
     struct Step {
         let consumed: Int
         let produced: Int
@@ -12,10 +12,11 @@ internal final class RawInflater {
     private let stream = UnsafeMutablePointer<z_stream>.allocate(capacity: 1)
     private let ready: Bool
 
-    init() {
+    /// Raw DEFLATE, as ZIP entries hold it, unless `windowBits` says otherwise.
+    init(windowBits: Int32 = -MAX_WBITS) {
         stream.initialize(to: z_stream())
         let size = Int32(MemoryLayout<z_stream>.size)
-        ready = inflateInit2_(stream, -MAX_WBITS, ZLIB_VERSION, size) == Z_OK
+        ready = inflateInit2_(stream, windowBits, ZLIB_VERSION, size) == Z_OK
     }
 
     deinit {

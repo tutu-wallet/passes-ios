@@ -98,7 +98,7 @@ private func readLocalHeaders(_ data: Data) throws -> [(name: String, method: In
             at = nameEnd + size
         } else {
             #expect(flags & 8 != 0)
-            let inflater = RawInflater()
+            let inflater = ZlibInflater()
             try inflater.reset()
             var input = Array(all[nameEnd...])
             var output = [UInt8](repeating: 0, count: 1 << 16)

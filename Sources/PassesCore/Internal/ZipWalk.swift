@@ -43,7 +43,7 @@ internal final class ZipWalk {
     private let limits: ZipStreamLimits
     private let sizeHint: Int64?
     private let reader: ArchiveByteReader
-    private let inflater = RawInflater()
+    private let inflater = ZlibInflater()
     private var output = [UInt8](repeating: 0, count: ArchiveByteReader.capacity)
     private var records: [Record] = []
     /// The last 20 bytes of the newest central header, where a ZIP64 locator would be looked for.
@@ -247,7 +247,7 @@ internal final class ZipWalk {
             let count = Int(min(remaining, Int64(reader.buffered.count)))
             let input = UnsafeMutableBufferPointer(rebasing: reader.buffered.prefix(count))
             let room = window(for: body)
-            let step = try output.withUnsafeMutableBufferPointer { out -> RawInflater.Step in
+            let step = try output.withUnsafeMutableBufferPointer { out -> ZlibInflater.Step in
                 let target = UnsafeMutableBufferPointer(rebasing: out.prefix(room))
                 let step = try inflater.step(input, into: target)
                 try accept(UnsafeBufferPointer(rebasing: target.prefix(step.produced)), into: &body)
