@@ -132,7 +132,7 @@ struct DocumentRestoreTests: Sendable {
     }
 
     private func storedReason(_ seams: Seams) -> BarcodeExtractionOutcome? {
-        guard case .image(_, _, _, _, _, _, let reason)? = seams.persisted.first else { return nil }
+        guard case .image(_, _, _, _, _, _, let reason, _)? = seams.persisted.first else { return nil }
         return reason
     }
 }

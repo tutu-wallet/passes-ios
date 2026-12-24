@@ -14,7 +14,7 @@ The iOS kernel parses untrusted PDFs in-process with PDFKit/CoreGraphics (Androi
 
 **One sanctioned fallback.** `RerenderOnMissPageSource` (PassesPDF) serves a store miss (a pre-v6 document or a lost blob) with exactly one bounded re-render of the originals per miss, persists the backfill through the per-page `insertDocumentPageRaster`, and never retries in a loop. Concurrent misses coalesce per page and serialize across pages, so at most one parse of the originals runs at a time; render failures report `onConsumerRenderFailed`. In steady state the untrusted bytes meet a PDF parser only at import, and a legacy document converges page by page as viewed.
 
-The importer's page-zero thumbnail (`document_thumbnails`) stays 600x800, with a page of any other shape fitted inside it, centred on white. The white bars are deliberate, where Android leaves them clear. Page content and annotations are clipped to the page.
+The importer's page-zero thumbnail (`document_thumbnails`) stays 600x800, with a page of any other shape fitted inside it, centred on white. The white bars are deliberate, where Android leaves them clear. Page content and annotations are clipped to the page. It is also the document's list thumbnail, so it is stored once.
 
 **Shape as shown.** A page has the shape a viewer gives it: its crop box (the media box where the shown crop box has a side under 1 pt, or none), turned by `/Rotate` as PDFKit reads it (to a quarter turn). One function in `PDFKitRenderer` owns this for the raster dimensions, `pageAspect`, `.fullPage` and `.subRect`. Rasters and thumbnails stored by an earlier build are not redrawn, so a document whose missing pages the fallback above fills in can mix old and new shapes.
 
@@ -28,4 +28,4 @@ The importer's page-zero thumbnail (`document_thumbnails`) stays 600x800, with a
 - Display decodes off the main actor to what it can show: the inline pager caps the longer side at `DocumentView.inlineMaxPixelSize` (1200 px, about 20 MB across `defaultPageWindow`); full screen caps at `fullScreenMaxPixelSize` (2048 px), since stored dimensions are caller-declared and never verified against the blob.
 - `renderFitted` / `renderAllFitted` ship with fail-closed protocol-extension defaults, so the `PDFRendererBinder` additions do not break out-of-package conformers.
 - The page boxes and `/Rotate` are attacker-controlled: sides and aspect must be finite and positive, `fittedDimensions` clamps every value into `[1, maxPixels]` before integer conversion and derives width from the integer budget (no correction loop), so degenerate aspects cost O(1) and cannot trap.
-- Android re-renders per open inside its isolated sandbox and stores no rasters, so the iOS schema chain runs one version ahead from v6 (iOS v7/v8 mirror Android v6/v7; see `Schema.swift`).
+- Android re-renders per open inside its isolated sandbox and stores no rasters, so v6 is an iOS-only step (iOS v7/v8 mirror Android v6/v7; see `Schema.swift`).

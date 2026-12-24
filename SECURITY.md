@@ -193,20 +193,22 @@ bounds set there apply in full, with the tests a host owes. `docs/adr/passes-ui-
      class and never approval, has 3:1 contrast or better, and sits in host colours on the
      host's surface, outside the pass tile, where no supplied text reaches it. The item's
      accessibility label names its `PassType`.
-  4. No item draws a page or a code, a document's thumbnail, or an image from a document, a
-     payload or the user's picker. A tile of host-fixed size and position may show the pass file's
-     `backgroundColor` or a colour of the host's, with at most a letter or a glyph, and on a pass
-     one image from the pass file, the same at every status, drawn by `BoundedImage` with
-     `ImageRenderBounds` near twice the tile's size in pixels. Nothing of the file's pixels or colour
-     reaches outside it, nor does its touch area, and nothing is stated by the tile alone.
+  4. No item draws artifact imagery, one image in a tile apart: no code from a payload or a pass's
+     barcode, no page or document image from any other source, and nothing from the user's picker.
+     A tile of host-fixed size and position may show the pass file's `backgroundColor` or a colour of
+     the host's, with at most a letter or a glyph. On a pass it may show one image from the pass file,
+     the same at every status, and on a document what `loadDocumentListThumbnail` returns, under the
+     same conditions for every document; where that is nil, no image. Either is drawn by
+     `BoundedImage` with `ImageRenderBounds` near twice the tile's size in pixels. Nothing of a file's
+     pixels or colour reaches outside it, nor does its touch area, and nothing is stated by the tile alone.
   5. Each item opens a detail surface. A pass's states its signature status in words; any other
      item's shows the host's "Pass type" row.
-- **Draw pass images only through `BoundedImage`.** A host decodes their bytes with no platform
-  image codec or image loader of its own. A host that keeps a `PassImageCache` clears it once a
-  deleted pass's row and its removal sheet have both left the screen: the cache holds decoded pixels,
-  in memory only, until then, and the kernel cannot see a deletion. A view holds its own image for as
-  long as it lives, after `clear()` too. On an import surface and an after-save surface the host
-  uses no cache it keeps.
+- **Draw pass images and list thumbnails only through `BoundedImage`.** A host decodes their bytes
+  with no platform image codec or image loader of its own. A host that keeps a `PassImageCache`
+  clears it once a deleted entry's row and its removal sheet have both left the screen: the cache
+  holds decoded pixels, in memory only, until then, and the kernel cannot see a deletion. A view holds
+  its own image for as long as it lives, after `clear()` too. On an import surface and an after-save
+  surface the host uses no cache it keeps.
 - **Off the list, two surfaces may draw an entry's tile:** a window that asks whether to remove
   that entry, and a confirm that lists the passes of a bundle. Conditions 1 to 4 hold there, and a
   bundle confirm's tiles show no image from the file.

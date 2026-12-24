@@ -3,8 +3,8 @@ import Foundation
 import PassesCore
 import SwiftUI
 
-/// A host's one path from pass image bytes to pixels: a PNG decoded in Swift to at most `bounds`, fitted in
-/// what it is offered (`passes-ui-9`) and kept in `cache` if given. A refusal draws nothing and is reported.
+/// A host's one path from pass image bytes, or a document's list thumbnail, to pixels: a PNG decoded in Swift
+/// to at most `bounds`, fitted in what it is offered (`passes-ui-9`), kept in `cache` if given. A refusal is reported.
 public struct BoundedImage: View {
     let bytes: ImageBytes
     let contentDescription: String?

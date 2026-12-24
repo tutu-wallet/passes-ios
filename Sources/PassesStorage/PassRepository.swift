@@ -49,8 +49,8 @@ public protocol PassRepository: Sendable {
     /// Insert a stored document — a PDF, a still image, or a composite (image + extracted
     /// barcode) per the sealed `DocumentInsert` arms (mirror of Android wpass-i9x /
     /// wpass-8lu). Bytes and thumbnail bytes are written into the `documents` and
-    /// `document_thumbnails` tables in the same transaction; the assigned row id is
-    /// returned. The repository never decodes `bytes` or `thumbnailBytes`; they
+    /// `document_thumbnails` tables in the same transaction, an image's `listThumbnail` with them;
+    /// the assigned row id is returned. The repository never decodes `bytes` or `thumbnailBytes`; they
     /// round-trip as opaque blobs. The persisted `byte_count` is `bytes.count` — derived
     /// rather than caller-asserted, so a stale or zero size header from a future caller
     /// cannot bypass the cap. An image persists as a single page (`page_count` 1), so the
@@ -77,7 +77,8 @@ public protocol PassRepository: Sendable {
     /// inserted in the same transaction: `pageRasters[i]` is page `i`'s Walt-produced
     /// PNG. The set must have exactly `pageCount` entries and every raster must be within
     /// `DocumentBounds.maxRasterPixels`, else the insert is rejected with
-    /// `DocumentStorageRejectedKind.pageRastersInvalidAtStorage` and nothing lands. The
+    /// `DocumentStorageRejectedKind.pageRastersInvalidAtStorage` and nothing lands. A `listThumbnail`
+    /// outside `DocumentBounds`' list box or byte cap is `listThumbnailInvalidAtStorage`. The
     /// image arms carry no raster set — their thumbnail IS the display raster.
     func insertDocument(_ insert: DocumentInsert) async -> StorageResult<DocumentRecordId>
 
@@ -97,6 +98,10 @@ public protocol PassRepository: Sendable {
     /// generated upstream by the isolated renderer service (ADR 0005 D3) and stored as
     /// opaque blobs.
     func loadDocumentThumbnail(id: DocumentRecordId) async -> StorageResult<Data>
+
+    /// The picture a list may draw for a document of either kind, a PNG inside the list box. Nil where there
+    /// is none, as for an image stored before schema 11 whose raster is larger than the box.
+    func loadDocumentListThumbnail(id: DocumentRecordId) async -> StorageResult<Data?>
 
     /// Loads one stored page raster for the document with `id` (ios-dts.16 render-once).
     /// Returns `.success(nil)` when the document exists but has no raster for `page` —
@@ -124,8 +129,8 @@ public protocol PassRepository: Sendable {
         raster: DocumentPageRasterBlob
     ) async -> StorageResult<Void>
 
-    /// Irreversible delete of a document row and its cascaded thumbnail and page-raster
-    /// rows in one transaction (ADR 0002 D6). Mirrors `delete` for passes: no undo, no
+    /// Irreversible delete of a document row and its cascaded thumbnails and page rasters,
+    /// in one transaction (ADR 0002 D6). Mirrors `delete` for passes: no undo, no
     /// soft-delete, no VACUUM. After the transaction commits, the document stream is
     /// updated and `onDocumentDeleted` is emitted.
     func deleteDocument(id: DocumentRecordId) async -> StorageResult<Void>

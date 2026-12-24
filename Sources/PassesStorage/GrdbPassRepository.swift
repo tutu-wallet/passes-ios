@@ -191,15 +191,19 @@ public final class GrdbPassRepository: PassRepository, @unchecked Sendable {
         let pageRasters: [DocumentPageRasterBlob]
         let barcodePayload: String?
         let barcodeFormat: ScannableFormat?
+        var listThumbnail: DocumentPageRasterBlob?
         switch insert {
         case .pdf(_, _, _, let pages, let rasters):
             (pageCount, format, widthPx, heightPx, pageRasters) = (pages, .pdf, nil, nil, rasters)
             (barcodePayload, barcodeFormat) = (nil, nil)
-        case .image(_, _, _, let imageFormat, let width, let height):
+        case .image(_, _, _, let imageFormat, let width, let height, let picture):
+            listThumbnail = picture
             (pageCount, format, widthPx, heightPx, pageRasters) =
                 (Self.imagePageCount, imageFormat.documentFormat, width, height, [])
             (barcodePayload, barcodeFormat) = (nil, nil)
-        case .barcodedImage(_, _, _, let imageFormat, let width, let height, let payload, let symbology):
+        case .barcodedImage(
+            _, _, _, let imageFormat, let width, let height, let payload, let symbology, let picture):
+            listThumbnail = picture
             (pageCount, format, widthPx, heightPx, pageRasters) =
                 (Self.imagePageCount, imageFormat.documentFormat, width, height, [])
             (barcodePayload, barcodeFormat) = (payload, symbology)
@@ -217,15 +221,19 @@ public final class GrdbPassRepository: PassRepository, @unchecked Sendable {
                 pageRasters: pageRasters, pageCount: pageCount)
             if let kind { return .failure(error: .documentRejected(kind: kind)) }
         }
+        if let kind = listThumbnail.flatMap(GrdbDocumentStore.listThumbnailRejection) {
+            return .failure(error: .documentRejected(kind: kind))
+        }
         let now = clock()
+        let listThumbnailBytes = listThumbnail?.bytes
         do {
             let id = try await dbQueue.write { db in
                 try GrdbDocumentStore.insert(
                     GrdbDocumentStore.Insert(
                         label: label, bytes: insert.bytes, format: format, pageCount: pageCount,
                         widthPx: widthPx, heightPx: heightPx, thumbnailBytes: insert.thumbnailBytes,
-                        pageRasters: pageRasters, barcodePayload: barcodePayload,
-                        barcodeFormat: barcodeFormat, nowEpochMs: now
+                        listThumbnailBytes: listThumbnailBytes, pageRasters: pageRasters,
+                        barcodePayload: barcodePayload, barcodeFormat: barcodeFormat, nowEpochMs: now
                     ),
                     db
                 )
@@ -515,6 +523,17 @@ extension GrdbPassRepository {
                 return .failure(error: .integrityViolation(recordId: .document(id)))
             }
             return .success(value: bytes)
+        } catch {
+            return .failure(error: StorageErrorMapper.map(error))
+        }
+    }
+
+    public func loadDocumentListThumbnail(id: DocumentRecordId) async -> StorageResult<Data?> {
+        guard ensureOpen() else { return .failure(error: .databaseLocked) }
+        do {
+            guard let picture = try await dbQueue.read({ try GrdbDocumentStore.loadListThumbnail(id: id, $0) })
+            else { return .failure(error: .integrityViolation(recordId: .document(id))) }
+            return .success(value: picture)
         } catch {
             return .failure(error: StorageErrorMapper.map(error))
         }

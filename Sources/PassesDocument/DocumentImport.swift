@@ -110,23 +110,27 @@ public enum ImageFormat: Sendable, Equatable, CaseIterable {
 }
 
 /// What `persist` receives: the original `bytes`, a Walt-produced PNG (`thumbnailBytes`, page 0 of a
-/// PDF or the full bounded raster of an image) and, for a PDF, the render-once `pageRasters`.
+/// PDF or the full bounded raster of an image) and, for a PDF, the render-once `pageRasters`. `listThumbnail`
+/// is an image's raster scaled into 600 x 800, nil where the thumbnail already fits (a PDF's does) or could
+/// not be scaled. A host passes on to storage what it received.
 public enum DocumentPersist: Sendable, Equatable {
     case pdf(
         label: String, bytes: Data, thumbnailBytes: Data, pageCount: Int,
         pageRasters: [StoredPageRaster])
     case image(
         label: String, bytes: Data, thumbnailBytes: Data, format: ImageFormat,
-        widthPx: Int, heightPx: Int, barcodeExtraction: BarcodeExtractionOutcome)
+        widthPx: Int, heightPx: Int, barcodeExtraction: BarcodeExtractionOutcome,
+        listThumbnail: StoredPageRaster?)
     case barcodedImage(
         label: String, bytes: Data, thumbnailBytes: Data, format: ImageFormat,
-        widthPx: Int, heightPx: Int, barcodePayload: String, barcodeFormat: ScannableFormat)
+        widthPx: Int, heightPx: Int, barcodePayload: String, barcodeFormat: ScannableFormat,
+        listThumbnail: StoredPageRaster?)
 
     public var label: String {
         switch self {
         case .pdf(let label, _, _, _, _),
-            .image(let label, _, _, _, _, _, _),
-            .barcodedImage(let label, _, _, _, _, _, _, _):
+            .image(let label, _, _, _, _, _, _, _),
+            .barcodedImage(let label, _, _, _, _, _, _, _, _):
             return label
         }
     }
@@ -134,8 +138,8 @@ public enum DocumentPersist: Sendable, Equatable {
     public var bytes: Data {
         switch self {
         case .pdf(_, let bytes, _, _, _),
-            .image(_, let bytes, _, _, _, _, _),
-            .barcodedImage(_, let bytes, _, _, _, _, _, _):
+            .image(_, let bytes, _, _, _, _, _, _),
+            .barcodedImage(_, let bytes, _, _, _, _, _, _, _):
             return bytes
         }
     }
@@ -143,8 +147,8 @@ public enum DocumentPersist: Sendable, Equatable {
     public var thumbnailBytes: Data {
         switch self {
         case .pdf(_, _, let thumbnailBytes, _, _),
-            .image(_, _, let thumbnailBytes, _, _, _, _),
-            .barcodedImage(_, _, let thumbnailBytes, _, _, _, _, _):
+            .image(_, _, let thumbnailBytes, _, _, _, _, _),
+            .barcodedImage(_, _, let thumbnailBytes, _, _, _, _, _, _):
             return thumbnailBytes
         }
     }
@@ -158,12 +162,12 @@ extension DocumentPersist: CustomStringConvertible, CustomDebugStringConvertible
         case .pdf(let label, let bytes, _, let pageCount, let pageRasters):
             return "DocumentPersist.pdf(label: \(label), bytes: \(bytes.count), "
                 + "pageCount: \(pageCount), pageRasters: \(pageRasters.count))"
-        case .image(let label, let bytes, _, let format, let widthPx, let heightPx, let extraction):
+        case .image(let label, let bytes, _, let format, let widthPx, let heightPx, let extraction, _):
             return "DocumentPersist.image(label: \(label), bytes: \(bytes.count), "
                 + "format: \(format), \(widthPx)x\(heightPx), barcodeExtraction: \(extraction))"
         case .barcodedImage(
             let label, let bytes, _, let format, let widthPx, let heightPx, let payload,
-            let barcodeFormat):
+            let barcodeFormat, _):
             return "DocumentPersist.barcodedImage(label: \(label), bytes: \(bytes.count), "
                 + "format: \(format), \(widthPx)x\(heightPx), "
                 + "barcodePayload: <redacted \(payload.count) chars>, "

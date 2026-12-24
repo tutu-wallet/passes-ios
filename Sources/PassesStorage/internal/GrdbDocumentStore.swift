@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 import PassesCore
 
-/// Document-table I/O: the `documents` row plus its cascaded `document_thumbnails` child.
+/// Document-table I/O: the `documents` row plus its cascaded children.
 /// Mirrors Android's `internal/SqlCipherDocumentStore.kt`. The document (PDF or image) and thumbnail blobs
 /// round-trip as opaque bytes — the storage layer never parses, sniffs, or decodes them
 /// (ADR 0005 D4). Every function takes the GRDB `Database` so the repository owns the
@@ -53,13 +53,14 @@ enum GrdbDocumentStore {
         let widthPx: Int?
         let heightPx: Int?
         let thumbnailBytes: Data
+        let listThumbnailBytes: Data?
         let pageRasters: [DocumentPageRasterBlob]
         let barcodePayload: String?
         let barcodeFormat: ScannableFormat?
         let nowEpochMs: Int64
     }
 
-    /// Inserts the document + thumbnail + page rasters in one transaction and returns the
+    /// Inserts the document + thumbnails + page rasters in one transaction and returns the
     /// new id. The persisted `byte_count` is derived from `bytes.count` (not
     /// caller-asserted), so a stale size cannot bypass the cap.
     static func insert(_ doc: Insert, _ db: Database) throws -> DocumentRecordId {
@@ -82,6 +83,12 @@ enum GrdbDocumentStore {
             sql: "INSERT INTO \(Schema.Tables.documentThumbnails) (document_id, bytes) VALUES (?, ?)",
             arguments: [rowId, doc.thumbnailBytes]
         )
+        if let listThumbnail = doc.listThumbnailBytes {
+            try db.execute(
+                sql: "INSERT INTO \(Schema.Tables.documentListThumbnails) (document_id, bytes) VALUES (?, ?)",
+                arguments: [rowId, listThumbnail]
+            )
+        }
         try writePageRasters(documentId: rowId, doc.pageRasters, db)
         return DocumentRecordId(rowId)
     }
@@ -166,7 +173,33 @@ enum GrdbDocumentStore {
         ).map { $0["bytes"] }
     }
 
-    /// Deletes the document row (cascade drops the thumbnail and page rasters). Returns
+    /// Reads `documents` through a covering index: its columns after `pdf_bytes` cost a walk of the whole blob.
+    static let listThumbnailSQL = """
+        SELECT CASE
+            WHEN l.document_id IS NOT NULL THEN CASE WHEN LENGTH(l.bytes) <= ? THEN l.bytes END
+            WHEN (d.format = ? OR (d.width_px <= ? AND d.height_px <= ?)) AND LENGTH(t.bytes) <= ? THEN t.bytes
+        END AS picture
+        FROM \(Schema.Tables.documents) d INDEXED BY idx_documents_list_shape
+        LEFT JOIN \(Schema.Tables.documentListThumbnails) l ON l.document_id = d.id
+        LEFT JOIN \(Schema.Tables.documentThumbnails) t ON t.document_id = d.id
+        WHERE d.id = ?
+        """
+
+    /// The stored list thumbnail, else the thumbnail where it is one: a PDF's, or an image's inside the
+    /// list box. The outer optional is nil for no such document.
+    static func loadListThumbnail(id: DocumentRecordId, _ db: Database) throws -> Data?? {
+        let cap = DocumentBounds.maxListThumbnailBytes
+        return try Row.fetchOne(
+            db,
+            sql: listThumbnailSQL,
+            arguments: [
+                cap, DocumentFormat.pdf.rawValue, DocumentBounds.maxListThumbnailWidthPx,
+                DocumentBounds.maxListThumbnailHeightPx, cap, id.value,
+            ]
+        ).map { Data.fromDatabaseValue($0["picture"]) }
+    }
+
+    /// Deletes the document row (cascade drops the thumbnails and page rasters). Returns
     /// `false` if absent.
     static func delete(id: DocumentRecordId, _ db: Database) throws -> Bool {
         try db.execute(
@@ -197,6 +230,17 @@ enum GrdbDocumentStore {
         if Int64(bytes.count) > DocumentBounds.maxBytes { return .oversizedAtStorage }
         if pageCount > DocumentBounds.maxPages { return .tooManyPagesAtStorage }
         if label.count > DocumentBounds.maxLabelChars { return .labelTooLongAtStorage }
+        return nil
+    }
+
+    /// Positive sides inside the list box, and encoded bytes inside its cap.
+    static func listThumbnailRejection(_ picture: DocumentPageRasterBlob) -> DocumentStorageRejectedKind? {
+        let widths = 1...DocumentBounds.maxListThumbnailWidthPx
+        let heights = 1...DocumentBounds.maxListThumbnailHeightPx
+        let fits = widths.contains(picture.widthPx) && heights.contains(picture.heightPx)
+        if !fits || picture.bytes.isEmpty || Int64(picture.bytes.count) > DocumentBounds.maxListThumbnailBytes {
+            return .listThumbnailInvalidAtStorage
+        }
         return nil
     }
 
