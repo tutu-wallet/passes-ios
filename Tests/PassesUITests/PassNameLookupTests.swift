@@ -33,6 +33,6 @@ struct PassNameLookupTests {
         #expect(source == SourceField(fieldKey: "k", fieldLabel: "label", organizationName: "org"))
         let short = SourceField(of: field, organizationName: "org", in: strings("Name"))
         #expect(short == SourceField(fieldKey: "k", fieldLabel: "Name", organizationName: "Name"))
-        #expect(field.resolved(in: long).label?.utf16.count == Self.limit + 1)
+        #expect(long.lookupOrSelf(field.label)?.utf16.count == Self.limit + 1)
     }
 }

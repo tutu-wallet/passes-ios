@@ -78,6 +78,21 @@ struct CodeRaster: View {
     }
 }
 
+/// A code's raster as its format is drawn in a slot: a 1D symbol's bars carry nothing vertically and fill it.
+struct PolicyRaster: View {
+    let image: CGImage
+    let format: ScannableFormat
+
+    var body: some View {
+        switch format.renderPolicy {
+        case .stretchToWidth:
+            CodeRaster(image: image)
+        case .fitSquare, .fitToWidth:
+            CodeRaster(image: image).aspectRatio(contentMode: .fit)
+        }
+    }
+}
+
 /// Applies the caller's merged card description, or marks the render as
 /// decorative when a parent accessibility element already carries it.
 private struct CompactCodeAccessibility: ViewModifier {

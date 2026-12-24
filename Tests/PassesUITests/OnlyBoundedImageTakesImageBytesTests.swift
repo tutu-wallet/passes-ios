@@ -27,6 +27,9 @@ private let passImages = ["ImageBytes", "PickedImage", "localizedImages", ".imag
 private let holdersOutsideCore: Set = [
     "PassesStorage/internal/GrdbPassStore.swift", "PassesStorage/internal/PassBlob.swift",
     "PassesUI/BoundedImage.swift",
+    // The pass face, which draws through `BoundedImage`'s decode.
+    "PassesUI/Internal/FaceFields.swift", "PassesUI/Internal/FaceSlot.swift", "PassesUI/Internal/FaceImage.swift",
+    "PassesUI/Internal/FaceHeader.swift", "PassesUI/Internal/FaceBodies.swift",
 ]
 
 // Literal searches: a regular expression over every source is slow in a debug build.

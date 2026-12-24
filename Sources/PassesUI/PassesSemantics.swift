@@ -57,19 +57,58 @@ public struct SignatureBadgeColors: Sendable, Equatable {
     }
 }
 
-/// Visual treatment of the non-suppressible expired/voided overlay. `scrimAlpha`
-/// is the 0...255 alpha of the dim layer; the RGB comes from the host's chrome.
+/// An expired or voided pass's colours, the host's: the face's wash, the overlay's pill and scrim (`scrimAlpha` 0...255).
+/// Traps unless the wash pair is opaque and 4.5 to 1 or more apart: check a pair computed at run time first.
 public struct ExpiredBadgeStyle: Sendable, Equatable {
     public let pillBackground: ArgbColor
     public let pillForeground: ArgbColor
     public let scrimAlpha: Int
+    public let washGround: ArgbColor
+    public let washInk: ArgbColor
 
-    public init(pillBackground: ArgbColor, pillForeground: ArgbColor, scrimAlpha: Int) {
+    public init(
+        pillBackground: ArgbColor, pillForeground: ArgbColor, scrimAlpha: Int, washGround: ArgbColor,
+        washInk: ArgbColor
+    ) {
+        let refusal = washRefusal(ground: washGround, ink: washInk)
+        precondition(refusal == nil, refusal ?? "")
         self.pillBackground = pillBackground
         self.pillForeground = pillForeground
         self.scrimAlpha = scrimAlpha
+        self.washGround = washGround
+        self.washInk = washInk
     }
 }
+
+/// Why a wash pair is refused, or nil when it is taken.
+func washRefusal(ground: ArgbColor, ink: ArgbColor) -> String? {
+    let pair = "wash ground \(String(ground.argb, radix: 16)), wash ink \(String(ink.argb, radix: 16))"
+    guard ground.alpha == 255, ink.alpha == 255 else { return "Both wash colours must be opaque: \(pair)." }
+    let contrast = wcagContrast(ground, ink)
+    guard contrast < minWashContrast else { return nil }
+    return "The wash ink must stand \(minWashContrast) to 1 on its ground: \(pair) is \(contrast)."
+}
+
+/// WCAG 2's contrast ratio between two opaque colours, from 1 to 21.
+func wcagContrast(_ first: ArgbColor, _ second: ArgbColor) -> Double {
+    let (one, two) = (relativeLuminance(first), relativeLuminance(second))
+    return (max(one, two) + 0.05) / (min(one, two) + 0.05)
+}
+
+private func relativeLuminance(_ color: ArgbColor) -> Double {
+    let red: Double = 0.2126 * linear(color.red)
+    let green: Double = 0.7152 * linear(color.green)
+    let blue: Double = 0.0722 * linear(color.blue)
+    return red + green + blue
+}
+
+/// One sRGB channel as linear light.
+private func linear(_ channel: UInt8) -> Double {
+    let encoded = Double(channel) / 255
+    return encoded <= 0.04045 ? encoded / 12.92 : pow((encoded + 0.055) / 1.055, 2.4)
+}
+
+private let minWashContrast = 4.5
 
 /// Styling for the URL / phone / email confirmation sheets. The sheets visibly
 /// depart from neutral chrome so muscle-memory dismissal is harder.

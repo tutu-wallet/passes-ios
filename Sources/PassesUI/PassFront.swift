@@ -2,9 +2,8 @@ import PassesCore
 import PassesUICore
 import SwiftUI
 
-/// The front of a pass, by `Pass.type`; a boarding pass draws its first two primary fields. Long labels and
-/// values are cut and a row holds eight fields; `Pass` and `PassBack` keep the whole text. A host that turns
-/// off a badge or overlay states it itself (ADR 0003 D5).
+/// The front of a pass, by `Pass.type`, in its issuer's colours or, expired or voided, the host's wash. Give it a
+/// bounded width, in a vertical scroll, and the current time and zone (`passes-ui-10`, `SECURITY.md`).
 public struct PassFront: View {
     let pass: Pass
     let signatureStatus: SignatureStatus
@@ -14,6 +13,13 @@ public struct PassFront: View {
     let nowEpochMillis: Int64
     let showSignatureBadge: Bool
     let showExpiredOverlay: Bool
+    let imageCache: PassImageCache?
+
+    @Environment(\.passesSemantics) private var semantics
+    @Environment(\.passesDisplayFace) private var displayFace
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.timeZone) private var timeZone
 
     public init(
         pass: Pass,
@@ -23,7 +29,8 @@ public struct PassFront: View {
         userLabel: String? = nil,
         nowEpochMillis: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
         showSignatureBadge: Bool = true,
-        showExpiredOverlay: Bool = true
+        showExpiredOverlay: Bool = true,
+        imageCache: PassImageCache? = nil
     ) {
         self.pass = pass
         self.signatureStatus = signatureStatus
@@ -33,268 +40,204 @@ public struct PassFront: View {
         self.nowEpochMillis = nowEpochMillis
         self.showSignatureBadge = showSignatureBadge
         self.showExpiredOverlay = showExpiredOverlay
+        self.imageCache = imageCache
     }
 
     public var body: some View {
         let band = signatureStatus.band
-        let strings = pass.resolveLocalizedStrings(preferred: locale)
-        let expired = ExpiredOverlayState.from(pass: pass, nowEpochMillis: nowEpochMillis)
-        ZStack {
-            PassFrontSurface(
-                pass: pass,
-                band: band,
-                fields: pass.frontFields.resolved(in: strings),
-                userLabel: userLabel,
-                locale: locale,
-                showSignatureBadge: showSignatureBadge
-            )
-            if showExpiredOverlay {
-                if case .none = expired {
-                    EmptyView()
+        let expired = expiredLabelWords
+        let face = context(washed: expired != nil)
+        let shape = RoundedRectangle(cornerRadius: FaceMetrics.radius)
+        // Laid out at its own height, so a smaller one from the host cuts it and squeezes no part of it.
+        CutBelow {
+            VStack(alignment: .leading, spacing: 0) {
+                rows(face, band: band, expired: expired)
+                if let barcode = pass.barcode {
+                    FaceCodePanel(barcode: barcode)
+                        .padding(.horizontal, FaceMetrics.padding)
+                        .padding(.top, FaceMetrics.codeGap)
+                        .padding(.bottom, FaceMetrics.padding)
                 } else {
-                    ExpiredOverlay(state: expired)
+                    Color.clear.frame(height: FaceMetrics.padding)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .background { FaceBackground(face: face) }
+        // Nothing the face draws, and no tap on it, leaves its shape.
+        .clipShape(shape)
+        .contentShape(shape)
         .onAppear {
             telemetry.onPassRendered(type: pass.type, signatureBand: band)
         }
     }
-}
 
-private struct PassFrontSurface: View {
-    let pass: Pass
-    let band: SignatureBand
-    /// Already looked up, so no cell holds the strings table.
-    let fields: PassFields
-    let userLabel: String?
-    let locale: PassLocale
-    let showSignatureBadge: Bool
+    private func rows(_ face: FaceContext, band: SignatureBand, expired: ExpiredWords?) -> some View {
+        VStack(alignment: .leading, spacing: FaceMetrics.rowGap) {
+            if let expired {
+                ExpiredLabel(words: expired, ink: face.colors.ink)
+            }
+            if !face.largeType {
+                FaceHeader(face: face)
+            }
+            nameLine(face)
+            if showSignatureBadge {
+                let onImage = !face.colors.washed && face.image(.background) != nil
+                SignatureTrustBadge(band: band, ground: face.colors.ground, onImage: onImage)
+            }
+            // At the accessibility sizes the issuer's header comes after, so that it moves neither of the two.
+            if face.largeType {
+                FaceHeader(face: face)
+                HeaderFieldRows(face: face)
+            }
+            FacePrimary(face: face)
+            FieldRows(fields: face.texts.secondary, face: face)
+            FieldRows(fields: face.texts.auxiliary, face: face)
+            if face.texts.leftOut {
+                // The kernel's mark, in the face's ink, that not every field is drawn.
+                Text(verbatim: TextBounds.ellipsis)
+                    .font(.subheadline)
+                    .foregroundStyle(face.colors.ink)
+            }
+            FaceFooter(face: face)
+        }
+        .padding(.horizontal, FaceMetrics.padding)
+        .padding(.top, FaceMetrics.topPadding)
+    }
 
-    var body: some View {
-        let bg = pass.colors.background.swiftUIColorOrDefault(.gray.opacity(0.1))
-        let fg = pass.colors.foreground.swiftUIColorOrDefault(.primary)
-        let lbl = pass.colors.label.swiftUIColorOrDefault(fg.opacity(0.7))
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
-                // The front-of-card eyebrow routes through PassIdentityBlock so the
-                // trust-caption rule is enforced by the same view every surface uses.
-                PassIdentityBlock(pass: pass, userLabel: userLabel, locale: locale, primaryColor: lbl)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if showSignatureBadge {
-                    SignatureTrustBadge(band: band)
+    private var expiredLabelWords: ExpiredWords? {
+        guard showExpiredOverlay else { return nil }
+        let state = ExpiredOverlayState.from(pass: pass, nowEpochMillis: nowEpochMillis)
+        return expiredWords(state, locale: locale, timeZone: timeZone)
+    }
+
+    private func context(washed: Bool) -> FaceContext {
+        let strings = pass.resolveLocalizedStrings(preferred: locale)
+        let values = FieldValueContext(locale: locale, timeZone: timeZone, nowEpochMillis: nowEpochMillis)
+        let texts = FaceTexts(pass: pass, logoText: logoText(strings), strings: strings, values: values)
+        return FaceContext(
+            pass: pass, colors: washed ? FaceColors(wash: semantics?.expiredBadge) : passColors, locale: locale,
+            strings: strings, texts: texts, cache: imageCache, telemetry: telemetry, displayFace: displayFace,
+            scale: displayScale, typeSize: typeSize)
+    }
+
+    /// The pass file's colours (ADR 0003 D4), with a stand-in for each it does not state.
+    private var passColors: FaceColors {
+        let ground = pass.colors.background.swiftUIColorOrDefault(.faceSurface)
+        let ink = pass.colors.foreground.swiftUIColorOrDefault(.primary)
+        let label = pass.colors.label.swiftUIColorOrDefault(ink.opacity(0.7))
+        return FaceColors(ground: ground, ink: ink, label: label)
+    }
+
+    /// The `logoText` after `pass.strings`, or nil when it is blank or only repeats the signed name that the
+    /// name line leads with (`passes-ui-6`).
+    private func logoText(_ strings: LocalizedStrings) -> String? {
+        guard let text = strings.lookupName(pass.logoText) else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return nil }
+        let identity = resolvePassDisplayIdentity(
+            organizationName: pass.organizationName, userLabel: userLabel, localizedStrings: strings)
+        let name = strings.lookupName(pass.organizationName).trimmingCharacters(in: .whitespacesAndNewlines)
+        let repeats = identity.eyebrow == nil && trimmed.caseInsensitiveCompare(name) == .orderedSame
+        return repeats ? nil : text
+    }
+
+    // The signed name has a line of its own, through the block every surface draws it with.
+    @ViewBuilder private func nameLine(_ face: FaceContext) -> some View {
+        let identity = resolvePassDisplayIdentity(
+            organizationName: pass.organizationName, userLabel: userLabel, localizedStrings: face.strings)
+        let drawn = [identity.primary, identity.eyebrow].compactMap { $0 }.joined(separator: "\n")
+        Group {
+            if let ink = face.colors.washInk, mayDrawInColour(identity.primary + (identity.eyebrow ?? "")) {
+                InOneInk(ink: ink, spoken: drawn) {
+                    identityBlock(primary: .black, eyebrow: .black)
                 }
-            }
-            switch pass.type {
-            case .boardingPass:
-                BoardingPassBody(fields: fields, foreground: fg, label: lbl)
-            case .eventTicket, .coupon, .storeCard, .generic:
-                GenericBody(fields: fields, foreground: fg, label: lbl)
-            }
-            if let barcode = pass.barcode {
-                HStack {
-                    Spacer()
-                    BarcodeView(barcode: barcode)
-                    Spacer()
-                }
+            } else if face.colors.washed {
+                identityBlock(primary: face.colors.ink, eyebrow: face.colors.ink)
+            } else {
+                identityBlock(primary: face.colors.label, eyebrow: nil)
             }
         }
-        .padding(20)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 16).fill(bg)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func identityBlock(primary: Color, eyebrow: Color?) -> some View {
+        PassIdentityBlock(
+            pass: pass, userLabel: userLabel, locale: locale, primaryColor: primary, eyebrowColor: eyebrow
         )
-        .foregroundColor(fg)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-private struct BoardingPassBody: View {
-    let fields: PassFields
-    let foreground: Color
-    let label: Color
+/// The ground, and on an event ticket with no strip its background over it. A washed face decodes none.
+private struct FaceBackground: View {
+    let face: FaceContext
 
     var body: some View {
-        HeaderRow(fields: fields.header, foreground: foreground, label: label)
-        HStack {
-            ForEach(Array(fields.primary.prefix(2).enumerated()), id: \.offset) { index, field in
-                FieldCell(
-                    field: field,
-                    foreground: foreground,
-                    label: label,
-                    style: .primary,
-                    align: index == 1 ? .trailing : .leading
-                )
-                .frame(maxWidth: .infinity, alignment: index == 1 ? .trailing : .leading)
-            }
-        }
-        SecondaryRow(fields: fields.secondary, foreground: foreground, label: label)
-        if !fields.auxiliary.isEmpty {
-            SecondaryRow(fields: fields.auxiliary, foreground: foreground, label: label)
-        }
-    }
-}
-
-private struct GenericBody: View {
-    let fields: PassFields
-    let foreground: Color
-    let label: Color
-
-    var body: some View {
-        HeaderRow(fields: fields.header, foreground: foreground, label: label)
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(fields.primary.enumerated()), id: \.offset) { _, field in
-                FieldCell(field: field, foreground: foreground, label: label, style: .primary)
-            }
-        }
-        SecondaryRow(fields: fields.secondary, foreground: foreground, label: label)
-        if !fields.auxiliary.isEmpty {
-            SecondaryRow(fields: fields.auxiliary, foreground: foreground, label: label)
-        }
-    }
-}
-
-private struct HeaderRow: View {
-    let fields: [PassField]
-    let foreground: Color
-    let label: Color
-
-    var body: some View {
-        ForEach(Array(fields.rows.enumerated()), id: \.offset) { _, row in
-            HStack(spacing: 16) {
-                ForEach(Array(row.enumerated()), id: \.offset) { _, field in
-                    FieldCell(field: field, foreground: foreground, label: label, style: .header)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+        ZStack {
+            face.colors.ground
+            if !face.colors.washed, let bytes = face.image(.background) {
+                LoadedPassImage(
+                    bytes: bytes, bounds: FaceSlot.backgroundBounds, cache: face.cache, telemetry: face.telemetry
+                ) { image in
+                    FacePicture(image: image, fill: true)
                 }
             }
         }
+        .accessibilityHidden(true)
     }
 }
 
-private struct SecondaryRow: View {
-    let fields: [PassField]
-    let foreground: Color
-    let label: Color
+/// A boarding pass's footer image, fitted in a strip under the fields. No other style decodes one.
+private struct FaceFooter: View {
+    let face: FaceContext
 
     var body: some View {
-        ForEach(Array(fields.rows.enumerated()), id: \.offset) { _, row in
-            HStack(spacing: 16) {
-                ForEach(Array(row.enumerated()), id: \.offset) { _, field in
-                    FieldCell(field: field, foreground: foreground, label: label, style: .secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+        if let bytes = face.image(.footer) {
+            let bounds = FaceSlot.bounds(FaceSlot.footer.width, FaceSlot.footer.height, scale: face.scale)
+            LoadedPassImage(bytes: bytes, bounds: bounds, cache: face.cache, telemetry: face.telemetry) { image in
+                FacePicture(image: image, washed: face.colors.washed)
+                    .frame(height: FaceSlot.footer.height)
+                    .frame(maxWidth: .infinity)
             }
         }
     }
 }
 
-extension [PassField] {
-    /// The fields in the rows they are laid out side by side in.
-    var rows: [ArraySlice<PassField>] {
-        stride(from: 0, to: count, by: FrontText.fieldsPerRow).map {
-            self[$0..<Swift.min($0 + FrontText.fieldsPerRow, count)]
-        }
-    }
+private func isSquare(_ format: ScannableFormat) -> Bool {
+    if case .fitSquare = format.renderPolicy { return true }
+    return false
 }
 
-/// How much of a field the front draws.
-enum FrontText {
-    static let labelUnits = 128
-    static let valueUnits = 128
-    static let fieldsPerRow = 8
-
-    /// `text` cut to `limit`; direction isolates left open by the cut are closed inside their own isolate.
-    static func cut(_ text: String, to limit: Int) -> String {
-        guard text.utf16.count > limit else { return text }
-        let kept = TextBounds.shortened(text, to: limit).dropLast()
-        var open = 0
-        for scalar in kept.unicodeScalars {
-            if (0x2066...0x2068).contains(scalar.value) { open += 1 }
-            if scalar.value == 0x2069, open > 0 { open -= 1 }
-        }
-        return isolated(kept + String(repeating: "\u{2069}", count: open)) + TextBounds.ellipsis
-    }
-}
-
-extension PassField {
-    func resolved(in strings: LocalizedStrings) -> PassField {
-        PassField(
-            key: key, label: strings.lookupOrSelf(label), value: strings.lookupOrSelf(value),
-            textAlignment: textAlignment)
-    }
-
-    var onFront: PassField {
-        PassField(
-            key: key, label: label.map { FrontText.cut($0, to: FrontText.labelUnits) },
-            value: FrontText.cut(value, to: FrontText.valueUnits), textAlignment: textAlignment)
-    }
-}
-
-extension PassFields {
-    fileprivate func resolved(in strings: LocalizedStrings) -> PassFields {
-        let one = { (field: PassField) in field.resolved(in: strings).onFront }
-        return PassFields(
-            header: header.map(one), primary: primary.map(one), secondary: secondary.map(one),
-            auxiliary: auxiliary.map(one))
-    }
-}
-
-private enum FieldCellStyle {
-    case header
-    case primary
-    case secondary
-}
-
-private struct FieldCell: View {
-    let field: PassField
-    let foreground: Color
-    let label: Color
-    let style: FieldCellStyle
-    var align: HorizontalAlignment = .leading
+/// The code on a literally white panel at `BarcodeView`'s minimum size, its `altText` under it.
+private struct FaceCodePanel: View {
+    let barcode: Barcode
 
     var body: some View {
-        let textAlignment: SwiftUI.TextAlignment = {
-            switch field.textAlignment {
-            case .left, .natural: return .leading
-            case .center: return .center
-            case .right: return .trailing
+        let format = barcode.format.symbology
+        let image = BarcodeRenderer.cgImage(barcode: barcode)
+        let text = barcode.altText.flatMap { $0.isBlank ? nil : FrontText.cut($0, to: FrontText.altTextUnits) }
+        CodePanel(
+            codeSize: ScannableCodePanel.slotSize(format: format, image: image), text: text,
+            codeDescription: ScannableCodePanel.codeDescription(format: format, encoded: image != nil),
+            // A wide code takes the panel's whole width; its quiet zone is in the raster.
+            sideInset: isSquare(format) ? nil : 0,
+            textInOneInk: true
+        ) {
+            if let image {
+                PolicyRaster(image: image, format: format)
             }
-        }()
-        VStack(alignment: align, spacing: 2) {
-            if let lbl = field.label, !lbl.isEmpty {
-                Text(lbl)
-                    .font(.caption2)
-                    .foregroundColor(label)
-                    .multilineTextAlignment(textAlignment)
-                    .frame(maxWidth: .infinity, alignment: alignmentFor(textAlignment))
-            }
-            Text(field.value)
-                .font(valueFont)
-                .foregroundColor(foreground)
-                .multilineTextAlignment(textAlignment)
-                .frame(maxWidth: .infinity, alignment: alignmentFor(textAlignment))
-        }
-    }
-
-    private var valueFont: Font {
-        switch style {
-        case .header: return .title3
-        case .primary: return .title
-        case .secondary: return .body
-        }
-    }
-
-    private func alignmentFor(_ t: SwiftUI.TextAlignment) -> Alignment {
-        switch t {
-        case .leading: return .leading
-        case .center: return .center
-        case .trailing: return .trailing
         }
     }
 }
 
 private struct SignatureTrustBadge: View {
     let band: SignatureBand
+    /// What the pill stands on; `onImage` where an image lies over it, whose colour is not known.
+    let ground: Color
+    let onImage: Bool
     @Environment(\.passesSemantics) private var semantics
+    @Environment(\.self) private var environment
 
     var body: some View {
         let badge = semantics?.signatureBadge
@@ -329,9 +272,39 @@ private struct SignatureTrustBadge: View {
         Text(copy)
             .font(.caption2)
             .foregroundColor(fg)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
             .background(Capsule().fill(bg))
+            // A file can paint the face in the pill's colour: the outline then keeps its shape.
+            .overlay {
+                if onImage || tooLike(bg, ground) {
+                    Capsule().strokeBorder(fg, lineWidth: 1)
+                }
+            }
+    }
+}
+
+extension SignatureTrustBadge {
+    private func tooLike(_ pill: Color, _ ground: Color) -> Bool {
+        let argb = { (color: Color) -> ArgbColor in
+            let resolved = color.resolve(in: environment)
+            let byte = { (channel: Float) in UInt32(min(max(channel, 0), 1) * 255 + 0.5) }
+            let rgb: UInt32 = byte(resolved.red) << 16 | byte(resolved.green) << 8 | byte(resolved.blue)
+            return ArgbColor(argb: 0xFF00_0000 | rgb)
+        }
+        return wcagContrast(argb(pill), argb(ground)) < 1.5
+    }
+}
+
+extension Color {
+    /// The system's opaque surface, so that nothing of the host shows through a pass that states no ground.
+    static var faceSurface: Color {
+        #if canImport(UIKit)
+        Color(uiColor: .systemBackground)
+        #else
+        Color(nsColor: .windowBackgroundColor)
+        #endif
     }
 }
 

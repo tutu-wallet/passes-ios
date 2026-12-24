@@ -2,14 +2,8 @@ import PassesCore
 import PassesUICore
 import SwiftUI
 
-/// Trust-claim-bearing confirmation surface for the in-app PKPASS import flow.
-/// The user sees the parsed pass exactly as Walt will store it - preview
-/// rendered through `PassFront`, signature trust band captioned in plain copy -
-/// before they tap Save. Tapping Cancel discards.
-///
-/// Mirror of Android's `is.walt.passes.ui.PassImportConfirm`. iOS does not have
-/// a system back-press dispatcher that mirrors Android's; the cancel button is
-/// the sole dismissal path here. See `docs/adr/passes-ui-4.md`.
+/// The confirmation before a pass is imported: `PassFront`, which cuts long text and may leave fields out, the
+/// status in words, then Save and Cancel, the one way to dismiss it (`docs/adr/passes-ui-4.md`).
 public struct PassImportConfirm: View {
     let pass: Pass
     let signatureStatus: SignatureStatus

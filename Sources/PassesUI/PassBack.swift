@@ -6,6 +6,9 @@ import SwiftUI
 /// Tapping fires the matching callback with the parsed `SecurityIntent`;
 /// PassesUI never invokes the host's outbound action directly.
 ///
+/// Values print as `formatFieldValue` gives them for `locale`, the environment's `timeZone` and
+/// `nowEpochMillis`; a value its style formatted is not scanned for links.
+///
 /// The three callbacks are not defaulted - see ADR 0003 D5. A host that forgets
 /// to wire one is a compile error, not a runtime swallow.
 ///
@@ -17,6 +20,9 @@ public struct PassBack: View {
     let onEmailIntent: (EmailIntent) -> Void
     let telemetry: any UiTelemetryGuard
     let locale: PassLocale
+    let nowEpochMillis: Int64
+
+    @Environment(\.timeZone) private var timeZone
 
     public init(
         pass: Pass,
@@ -24,7 +30,8 @@ public struct PassBack: View {
         onPhoneIntent: @escaping (PhoneIntent) -> Void,
         onEmailIntent: @escaping (EmailIntent) -> Void,
         telemetry: any UiTelemetryGuard,
-        locale: PassLocale = PassLocale("en")
+        locale: PassLocale = PassLocale("en"),
+        nowEpochMillis: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
     ) {
         self.pass = pass
         self.onUrlIntent = onUrlIntent
@@ -32,23 +39,30 @@ public struct PassBack: View {
         self.onEmailIntent = onEmailIntent
         self.telemetry = telemetry
         self.locale = locale
+        self.nowEpochMillis = nowEpochMillis
     }
 
     public var body: some View {
         let strings = pass.resolveLocalizedStrings(preferred: locale)
-        VStack(alignment: .leading, spacing: 16) {
+        let context = FieldValueContext(locale: locale, timeZone: timeZone, nowEpochMillis: nowEpochMillis)
+        LazyVStack(alignment: .leading, spacing: 16) {
             ForEach(Array(pass.backFields.enumerated()), id: \.offset) { _, field in
                 BackFieldRow(
-                    field: field.resolved(in: strings),
+                    field: field,
+                    strings: strings,
+                    context: context,
                     source: SourceField(of: field, organizationName: pass.organizationName, in: strings),
                     onUrlIntent: onUrlIntent,
                     onPhoneIntent: onPhoneIntent,
                     onEmailIntent: onEmailIntent
                 )
+                // Marks stacked on a letter stay within the row's own reach.
+                .clipShape(SlotReach())
             }
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .clipped()
         .onAppear {
             telemetry.onPassBackOpened(type: pass.type)
         }
@@ -57,16 +71,19 @@ public struct PassBack: View {
 
 private struct BackFieldRow: View {
     let field: PassField
+    let strings: LocalizedStrings
+    let context: FieldValueContext
     let source: SourceField
     let onUrlIntent: (B3UrlIntent) -> Void
     let onPhoneIntent: (PhoneIntent) -> Void
     let onEmailIntent: (EmailIntent) -> Void
 
     var body: some View {
-        let displayLabel = field.label
-        let displayValue = field.value
+        let displayLabel = strings.lookupOrSelf(field.label)
         // Not memoized as Android's `remember` does: the scan is linear and its regexes cached.
-        let spans = FieldLinkScanner.scan(displayValue, source: source)
+        let scanned = FieldLinkScanner.scanFieldValue(field, strings: strings, context: context, source: source)
+        let displayValue = scanned.text
+        let spans = scanned.links
         VStack(alignment: .leading, spacing: 4) {
             if let lbl = displayLabel, !lbl.isEmpty {
                 Text(lbl)

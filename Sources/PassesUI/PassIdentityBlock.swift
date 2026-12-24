@@ -14,7 +14,8 @@ import SwiftUI
 ///
 /// Type mapping (deviation ADR): Android's `labelLarge`/`labelSmall` map to `.callout`
 /// (matching the eyebrow PassFront has always rendered) and `.caption`. The eyebrow uses a
-/// single line; iOS ellipsizes where Android clips, but the issuer identity stays visible.
+/// single line; iOS ellipsizes where Android clips, but the issuer identity stays visible. At
+/// the accessibility type sizes both lines wrap.
 public struct PassIdentityBlock: View {
     private let pass: Pass
     private let userLabel: String?
@@ -36,24 +37,32 @@ public struct PassIdentityBlock: View {
         self.eyebrowColor = eyebrowColor
     }
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     public var body: some View {
         let identity = resolvePassDisplayIdentity(pass: pass, userLabel: userLabel, locale: locale)
+        // At the accessibility sizes a name wraps rather than lose its words.
+        let large = typeSize.isAccessibilitySize
         if let eyebrow = identity.eyebrow {
             VStack(alignment: .leading, spacing: 2) {
                 Text(identity.primary)
                     .font(.callout)
                     .foregroundColor(primaryColor)
-                    .lineLimit(2)
+                    .lineLimit(large ? 4 : 2)
+                    // Each line is cut at the gap between them, so marks on one are not drawn over the other.
+                    .clipShape(SlotReach(above: 8, below: 1, beside: 4))
                 Text(eyebrow)
                     .font(.caption)
                     .foregroundColor(eyebrowColor ?? primaryColor.opacity(0.7))
-                    .lineLimit(1)
+                    .lineLimit(large ? 3 : 1)
+                    .clipShape(SlotReach(above: 1, below: 8, beside: 4))
             }
         } else {
             Text(identity.primary)
                 .font(.callout)
                 .foregroundColor(primaryColor)
-                .lineLimit(1)
+                .lineLimit(large ? 4 : 1)
+                .clipShape(SlotReach())
         }
     }
 }

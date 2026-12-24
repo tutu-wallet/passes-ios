@@ -1,3 +1,4 @@
+import PassesCore
 import PassesUICore
 import SwiftUI
 
@@ -5,33 +6,36 @@ import SwiftUI
 /// `is.walt.passes.ui.ExpiredOverlay`. The view has no `enabled` parameter and
 /// no caller-supplied flag that would hide the overlay - a pass whose validity
 /// window has closed cannot present as valid through any path in this API.
+///
+/// The pill reads "Expired" with the day as `locale` writes it in the environment's `timeZone`, or "Voided".
 public struct ExpiredOverlay: View {
     let state: ExpiredOverlayState
+    let locale: PassLocale
 
-    public init(state: ExpiredOverlayState) {
+    public init(state: ExpiredOverlayState, locale: PassLocale = PassLocale("en")) {
         self.state = state
-    }
-
-    public var body: some View {
-        if case .none = state {
-            EmptyView()
-        } else {
-            content
-        }
+        self.locale = locale
     }
 
     @Environment(\.passesSemantics) private var semantics
+    @Environment(\.timeZone) private var timeZone
 
-    @ViewBuilder
-    private var content: some View {
+    public var body: some View {
+        if let words = expiredWords(state, locale: locale, timeZone: timeZone) {
+            content(words)
+        }
+    }
+
+    private func content(_ words: ExpiredWords) -> some View {
         let style = semantics?.expiredBadge
         let scrimAlpha = (style?.scrimAlpha ?? 96).clamped(to: 0...255)
-        ZStack {
+        return ZStack {
             Color.black.opacity(Double(scrimAlpha) / 255.0)
-            Text(stateLabel)
+            Text(verbatim: words.onOneLine)
                 .foregroundColor(
                     (style?.pillForeground ?? Self.unthemedPillForeground).swiftUIColor
                 )
+                .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
                 .padding(.vertical, 8)
                 .background(
@@ -44,14 +48,6 @@ public struct ExpiredOverlay: View {
 
     private static let unthemedPillForeground = ArgbColor(argb: 0xFF202020)
     private static let unthemedPillBackground = ArgbColor(argb: 0xFFF2F2F2)
-
-    private var stateLabel: String {
-        switch state {
-        case .voided: return "Voided"
-        case .expired: return "Expired"
-        case .none: return ""
-        }
-    }
 }
 
 extension Comparable {

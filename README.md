@@ -40,8 +40,9 @@ All five PKPASS types, with front and back fields, each value as the file writes
 formatting keys, the barcode, `logoText`, a boarding pass's transit type, every locale's strings,
 and the PNG images at the root and under `<locale>.lproj/` (`Pass.pickImage` chooses one).
 `formatFieldValue` applies the date, number and currency keys. `BoundedImage` draws one image,
-decoded by the kernel's own PNG decoder (`passes-ui-9`). `PassFront` and `PassBack` draw no pass
-image yet, and do not yet call the formatter or draw `logoText` or the transit type.
+decoded by the kernel's own PNG decoder (`passes-ui-9`). `PassFront` draws the pass in the issuer's
+design, by type, with `logoText`, the transit type and its images, and washes an expired or voided
+pass in the host's colours (`passes-ui-10`). `PassBack` prints each value through the formatter.
 
 ## Security
 
