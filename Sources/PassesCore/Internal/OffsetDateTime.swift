@@ -1,12 +1,24 @@
+/// What `parseOffsetDateTimeMillis` reads, with the year and offset as the text states them.
+package struct OffsetDateTime: Sendable, Equatable {
+    package let epochMillis: Int64
+    package let offsetSeconds: Int64
+    package let year: Int64
+}
+
 /// Epoch milliseconds of what `java.time.OffsetDateTime.parse` accepts, and of an offset written `+HHmm`;
 /// truncated, Gregorian for every year, and `nil` for anything else or past `Int64`.
 internal func parseOffsetDateTimeMillis(_ text: String) -> Int64? {
+    parseOffsetDateTime(text)?.epochMillis
+}
+
+package func parseOffsetDateTime(_ text: String) -> OffsetDateTime? {
     guard text.utf8.count <= longestForm else { return nil }
     var reader = DateReader(bytes: Array(text.utf8))
-    guard let day = reader.epochDay(), reader.skip("T", "t"), let time = reader.timeOfDay(),
-        let offset = reader.offsetSeconds(), reader.atEnd
+    guard let date = reader.date(), reader.skip("T", "t"), let time = reader.timeOfDay(),
+        let offset = reader.offsetSeconds(), reader.atEnd,
+        let millis = epochMillis(seconds: date.epochDay * 86_400 + time.seconds - offset, nanos: time.nanos)
     else { return nil }
-    return epochMillis(seconds: day * 86_400 + time.seconds - offset, nanos: time.nanos)
+    return OffsetDateTime(epochMillis: millis, offsetSeconds: offset, year: date.year)
 }
 
 private func epochMillis(seconds: Int64, nanos: Int64) -> Int64? {
@@ -59,7 +71,7 @@ private struct DateReader {
         return number.count == 4 ? number.value : nil
     }
 
-    mutating func epochDay() -> Int64? {
+    mutating func date() -> (epochDay: Int64, year: Int64)? {
         guard let year = year(), skip("-"), let month = two(upTo: 12), skip("-"), let day = two(upTo: 31),
             month >= 1, day >= 1, day <= daysIn(month: month, of: year)
         else { return nil }
@@ -69,7 +81,7 @@ private struct DateReader {
         let yearOfEra = shifted - era * 400
         let dayOfYear = (153 * (month > 2 ? month - 3 : month + 9) + 2) / 5 + day - 1
         let dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear
-        return era * 146_097 + dayOfEra - 719_468
+        return (era * 146_097 + dayOfEra - 719_468, year)
     }
 
     private func daysIn(month: Int64, of year: Int64) -> Int64 {

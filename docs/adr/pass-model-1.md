@@ -16,7 +16,8 @@ decoder reads holds one, which a test pins. Trees that differ in shape refuse th
 
 ## Differences
 
-- Nothing applies the formatting keys yet, and `PassFront` and `PassBack` draw no new field.
+- `PassFront` and `PassBack` apply no formatting key yet and draw no new field; hosts have the
+  formatter (below).
 - `expirationDate` also takes an offset without a colon (`+0530`), which common tools write and
   Android refuses.
 - A pass stored earlier keeps its number text as it was then, such as `12.5`, until imported again.
@@ -40,6 +41,59 @@ A pass carrying one of these is now refused whole:
 - `UTC` or `GMT` for the offset
 - a space before, inside or after the text, and text after the offset (`ZZ`, `+05:30:`)
 - more than nine fraction digits
+
+## Field values print through one formatter
+
+`formatFieldValue` and `FieldLinkScanner.scanFieldValue` follow passes-android's rules, with what
+they format with in one `FieldValueContext`: the user's locale, their time zone and now.
+
+- Date keys apply to a date-time with an offset in years 1583 to 9999. It shows in the context's
+  zone, or in the value's own offset where `ignoresTimeZone` is set, where a long or full time
+  prints as medium. `isRelative` counts days from `nowEpochMillis`, as far as the locale has a
+  word for the day.
+- Number keys apply to a JSON number of at most 34 digits each side of the point, in a value of
+  at most 64 bytes. `currencyCode` wins over `numberStyle`.
+- Numbers round as their style does: decimal keeps three fraction digits, half to even; percent
+  none; currency that currency's digits; and the scientific style of two locales, `lo` and `si`,
+  prints whole numbers only. So a small value can read as 0, the same as on Android.
+- Spelling out applies to whole numbers of at most 15 digits (`12.00` is one). A number with a
+  fraction stays as written. So does every number in a locale whose spell-out rules do not give
+  100, 101 and -100 three different texts: `bn`, `kn`, `ml`, `or`, `pa`, `te` and `ur` as
+  observed on macOS 26. A locale without spelling data prints digits.
+- A formatter is given an identifier rebuilt from the locale tag's language, script, region,
+  region override, calendar, hour cycle and numbering system. The numbering system is kept only if
+  it is a plain digit one, such as `latn`, `arab` or `deva`. Anything else in the tag is dropped,
+  variants included, and a tag with no readable language is the root locale.
+- The calendar is kept only if it is Gregorian, Buddhist, Chinese, Coptic, either Ethiopic,
+  Hebrew, Indian national, one of the four Islamic ones, ISO 8601, Japanese, Persian or Republic
+  of China; any other gives the locale's default. Some newer ones print dates without a year.
+- Anything else is looked up in `strings`. A formatted value is neither looked up nor scanned. It
+  is Foundation's text, which can hold the pass's three currency letters.
+
+A host builds one context per screen from the user's settings and reads now anew when the screen
+is drawn again. `scanFieldValue` scans a looked-up value on every call, so a host does not call it
+again for a long one at every redraw.
+
+They run on Foundation's `DateFormatter`, `NumberFormatter` and `RelativeDateTimeFormatter` in
+place of ICU. Wording, punctuation, spacing and a currency's fraction digits are the OS's and
+change with its version. Date tests compare with a formatter built in the test or check parts of
+the text. Number, spell-out, currency and relative-word tests pin literals, mostly in `en-US`,
+some in `de-DE`, `fr-FR`, `ja-JP` and `sv-SE`, spaces normalised, so an OS change to those shows
+as a failure. Differences from Android:
+
+- A date joined to a time takes Apple's joining words: `Dec 5, 2026 at 1:30 AM` where Android
+  prints `Dec 5, 2026, 1:30 AM`, and `Tomorrow at 7:30 PM` for `Tomorrow, 7:30 PM`.
+- Dates before 1583 stay as written. Foundation and Android's ICU both switch to the Julian
+  calendar before 15 October 1582; Android formats those dates.
+- A date with an offset written `+HHmm` is formatted, since this parser takes it.
+- The zone is a `TimeZone`, so there is no unknown zone id to fall back from.
+- A locale with one word for both yesterday and tomorrow shows the date for them.
+- Spell-out, locale tags and locales without spell-out follow the rules above.
+- A number with more than 38 significant digits stays as written: `Decimal` holds no more.
+- A locale tag over 128 bytes reads as the root locale.
+- A `nowEpochMillis` so extreme that adding the value's offset would overflow shows the date,
+  where Android shows the value as written.
+- The 64 formatters are shared by all threads under one lock, not kept per thread.
 
 ## Encoding
 
