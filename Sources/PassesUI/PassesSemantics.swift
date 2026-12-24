@@ -12,21 +12,15 @@ public struct PassesSemantics: Sendable, Equatable {
     public let signatureBadge: SignatureBadgeColors
     public let expiredBadge: ExpiredBadgeStyle
     public let securitySheet: SecuritySheetStyle
-    public let categoryAccent: CategoryAccentColors
-    public let unverifiedArtifact: UnverifiedArtifactStyle
 
     public init(
         signatureBadge: SignatureBadgeColors,
         expiredBadge: ExpiredBadgeStyle,
-        securitySheet: SecuritySheetStyle,
-        categoryAccent: CategoryAccentColors,
-        unverifiedArtifact: UnverifiedArtifactStyle = .placeholder
+        securitySheet: SecuritySheetStyle
     ) {
         self.signatureBadge = signatureBadge
         self.expiredBadge = expiredBadge
         self.securitySheet = securitySheet
-        self.categoryAccent = categoryAccent
-        self.unverifiedArtifact = unverifiedArtifact
     }
 }
 
@@ -111,58 +105,4 @@ public struct SecuritySheetStyle: Sendable, Equatable {
         self.eyebrowForeground = eyebrowForeground
         self.mutedForeground = mutedForeground
     }
-}
-
-/// Per-`PassType` accent strip colors used inside the wallet list.
-public struct CategoryAccentColors: Sendable, Equatable {
-    public let boardingPass: ArgbColor
-    public let eventTicket: ArgbColor
-    public let coupon: ArgbColor
-    public let storeCard: ArgbColor
-    public let generic: ArgbColor
-
-    public init(
-        boardingPass: ArgbColor,
-        eventTicket: ArgbColor,
-        coupon: ArgbColor,
-        storeCard: ArgbColor,
-        generic: ArgbColor
-    ) {
-        self.boardingPass = boardingPass
-        self.eventTicket = eventTicket
-        self.coupon = coupon
-        self.storeCard = storeCard
-        self.generic = generic
-    }
-}
-
-/// Visual treatment for a user-generated, unsigned scannable artifact
-/// (`ScannableCard`). Powers the chrome around `ScannableCardTile` and
-/// `ScannableCardScreen`, both of which must read as a different artifact class
-/// from a verified PKPASS tile at a glance.
-public struct UnverifiedArtifactStyle: Sendable, Equatable {
-    public let accent: ArgbColor
-    public let captionBackground: ArgbColor
-    public let captionForeground: ArgbColor
-    public let captionIconTint: ArgbColor
-
-    public init(
-        accent: ArgbColor,
-        captionBackground: ArgbColor,
-        captionForeground: ArgbColor,
-        captionIconTint: ArgbColor? = nil
-    ) {
-        self.accent = accent
-        self.captionBackground = captionBackground
-        self.captionForeground = captionForeground
-        self.captionIconTint = captionIconTint ?? captionForeground
-    }
-
-    /// Neutral grayscale placeholder so previews and tests render without a host
-    /// theme. Hosts MUST override in production.
-    public static let placeholder = UnverifiedArtifactStyle(
-        accent: ArgbColor(argb: 0xFF6B6B6B),
-        captionBackground: ArgbColor(argb: 0xFFF2F2F2),
-        captionForeground: ArgbColor(argb: 0xFF202020)
-    )
 }

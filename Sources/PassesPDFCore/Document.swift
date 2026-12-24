@@ -6,7 +6,7 @@ import PassesCore
 /// here; every kind-specific field lives on its arm, never the supertype (`pageCount`
 /// is PDF-only; `widthPx`/`heightPx` are image-only). `Document` shares no supertype
 /// with `Pass` (ADR 0005 D1), and no `SignatureStatus` analogue exists for documents
-/// (D5) — the trust caption is sourced from `provenance`.
+/// (D5): `provenance` has a single, user-provided arm.
 ///
 /// Swift has no sealed protocols: the closed arm set
 /// (`PDFDocument` | `ImageDocument` | `BarcodedImageDocument`) is pinned by

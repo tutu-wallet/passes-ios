@@ -17,39 +17,22 @@ import Testing
 @Suite("ScannableCard surface lock")
 struct ScannableCardSurfaceLockTests {
 
-    private static func fixture() -> ScannableCard? {
-        let result = ScannableCardInputValidator.validate(
-            input: ScannableCardCreateInput(payload: "QR payload", format: .qr, label: "Loyalty"),
-            id: ScannableCardId("card-1"),
-            createdAt: PassInstant(epochMillis: 0)
-        )
-        guard case .success(let card) = result else { return nil }
-        return card
+    @Test func semanticsExposesExactlyThreeSlots() {
+        let lockedInit: (SignatureBadgeColors, ExpiredBadgeStyle, SecuritySheetStyle) -> PassesSemantics =
+            PassesSemantics.init(signatureBadge:expiredBadge:securitySheet:)
+        _ = lockedInit
     }
 
-    @Test func trustCaptionExposesOnlyTheZeroArityInitialiser() {
-        // C2 in SCANNABLE_CARD_THREAT_MODEL.md: no `enabled`, no theme
-        // suppression flag, no overload that hides the caption. The exact-arity
-        // function reference fails to compile if ANY parameter is added, even a
-        // defaulted one (a plain call would still compile through defaults).
-        let lockedInit: () -> ScannableCardTrustCaption = ScannableCardTrustCaption.init
-        _ = lockedInit()
+    @Test func cardViewExposesOnlyTheCard() {
+        // The exact-arity reference fails to compile if any parameter is added, even a defaulted one.
+        let lockedInit: (ScannableCard) -> ScannableCardView = ScannableCardView.init(card:)
+        _ = lockedInit
     }
 
-    @Test func screenExposesExactlyFourPublicInitialiserParameters() {
-        // (card, showLabel, trustCaption, faceTint). `showLabel` (wpass-1wu.1)
-        // gates ONLY the top label Text; `trustCaption` (wpass-gv6) is the ONE
-        // audited way the kernel caption is omitted — `.hostedTypeRow` shifts
-        // the C2 claim to the host's "Pass type" row, pinned consumer-side in
-        // walt-ios. `faceTint` (wpass-80y.1) colors the card face only; it can
-        // suppress neither the code, the payload readback, nor the caption.
-        // Android counts five (the extra is `modifier`). The exact-arity
-        // function reference fails to compile if any parameter is added,
-        // removed, renamed, or retyped — even a defaulted addition, which a
-        // plain call would let through; review the threat model before
-        // changing this initialiser.
-        let lockedInit: (ScannableCard, Bool, TrustCaptionPlacement, ArgbColor?) -> ScannableCardScreen =
-            ScannableCardScreen.init(card:showLabel:trustCaption:faceTint:)
+    @Test func screenExposesExactlyThreePublicInitialiserParameters() {
+        // (card, showLabel, faceTint): none of them hides the code or the payload.
+        let lockedInit: (ScannableCard, Bool, ArgbColor?) -> ScannableCardScreen =
+            ScannableCardScreen.init(card:showLabel:faceTint:)
         _ = lockedInit
     }
 
@@ -59,29 +42,6 @@ struct ScannableCardSurfaceLockTests {
         let lockedInit: (ScannableCard, Bool) -> ScannableCodePanel =
             ScannableCodePanel.init(card:showReadback:)
         _ = lockedInit
-    }
-
-    @Test func trustCaptionPlacementDefaultsToDocked() {
-        guard let card = Self.fixture() else {
-            Issue.record("validator should accept fixture input")
-            return
-        }
-        // Omitting the argument keeps the docked caption, so every
-        // pre-placement caller is unchanged.
-        let screen = ScannableCardScreen(card: card)
-        #expect(screen.trustCaption == .docked)
-        #expect(screen.rendersKernelCaption)
-    }
-
-    @Test func hostedTypeRowOmitsTheKernelCaption() {
-        guard let card = Self.fixture() else {
-            Issue.record("validator should accept fixture input")
-            return
-        }
-        // The body renders the caption iff this seam says so (the seam is the
-        // exhaustive switch over the placement).
-        let screen = ScannableCardScreen(card: card, trustCaption: .hostedTypeRow)
-        #expect(!screen.rendersKernelCaption)
     }
 
     @Test func screenQuietZoneIsSixteenPoints() {

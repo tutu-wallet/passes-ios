@@ -44,9 +44,8 @@ struct ZoomableContentTests {
         #expect(Zoom.accessibilityZoomed(1.5, zoomIn: false) == 1)
     }
 
-    /// Behavioral clip pin: content zoomed and panned toward the dock band must
-    /// paint the whole slot (control) and none of the band below it.
-    @Test func zoomedContentNeverPaintsTheDockBand() throws {
+    /// Content zoomed and panned downwards paints the whole slot (control) and nothing below it.
+    @Test func zoomedContentNeverPaintsOutsideItsSlot() throws {
         let side = 40
         let band = 20
         let view = VStack(spacing: 0) {

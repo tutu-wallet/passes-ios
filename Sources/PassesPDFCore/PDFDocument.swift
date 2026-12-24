@@ -14,7 +14,7 @@ public struct PDFDocumentId: Sendable, Hashable, Equatable {
 /// The pure-Swift model for a successfully-imported PDF. Mirrors the role `Pass` plays in
 /// `PassesCore` for pkpass archives, but is deliberately a *sibling* concept (per ADR 0005
 /// D1) - `PDFDocument` and `Pass` share no superclass. Documents are not signature-verified
-/// (D5); their trust caption is sourced from `provenance`, which has a single arm by design.
+/// (D5), and `provenance` has a single arm by design.
 ///
 /// The displayed `displayLabel` is supplied at import time by the consumer; the model layer
 /// never derives it from PDF metadata, because metadata is part of the

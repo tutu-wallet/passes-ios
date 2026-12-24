@@ -2,59 +2,16 @@ import PassesCore
 import PassesUICore
 import SwiftUI
 
-/// Full-screen surface for scanning a `ScannableCard`. Wraps `ScannableCardView`
-/// with minimal chrome: user-controlled label (FSI/PDI isolated), barcode
-/// rendered at its full nominal size on a content-sized white backing, and the
-/// non-suppressible `ScannableCardTrustCaption` docked at the bottom (C2 in
-/// SCANNABLE_CARD_THREAT_MODEL.md).
-///
-/// The white backing is sized to the code plus the quiet-zone margin, not to
-/// the whole screen (wpass-1wu.2): the rest of the surface is transparent so
-/// the host's background shows through. Untinted, the card is fixed white rather than
-/// Android's adaptive `colorScheme.surface`: the CoreImage raster bakes an opaque white
-/// background, so an adaptive dark card would leave a white seam around the code
-/// in dark mode. Content on the untinted card is forced light-scheme so the
-/// payload caption stays legible on white; on a tinted face the readback sits
-/// outside that scope and takes the luminance-derived ink instead.
-///
-/// `faceTint` (wpass-80y.1 mirror) draws a card face behind the white code
-/// panel and moves the label + payload readback onto it; the panel behind the
-/// code stays `scanCodePanel` white — the tint can never reach it. The tint is
-/// presentation only: the kernel never learns why a color was chosen and stores
-/// nothing (which color an item carries is the consumer's `WalletColorRepository`;
-/// `ScannableCard` deliberately carries no color field, wpass-q5p). Ink on the
-/// face is derived from the tint's luminance via `inkOn` so an arbitrary
-/// consumer tint stays legible in both themes — a contrast guarantee, not a
-/// brand token. Pass an opaque color: ink is derived from the nominal value, so
-/// a translucent tint composites over host paint the kernel cannot see. `nil`
-/// (and a fully transparent tint, via `faceIsTinted`) keeps today's surface, so
-/// every existing caller is unchanged.
-///
-/// `showLabel` gates ONLY the label `Text` (wpass-1wu.1); neither it nor
-/// `faceTint` can suppress the barcode, the payload caption, or the trust
-/// caption.
-///
-/// Mirror of Android's `is.walt.passes.ui.ScannableCardScreen`.
+/// Scan surface for a `ScannableCard`: its code on white, label and payload, and no provenance (`SECURITY.md`).
+/// An opaque `faceTint` colours a card face, never the code panel; `showLabel` gates the label alone.
 public struct ScannableCardScreen: View {
     let card: ScannableCard
     let showLabel: Bool
-    let trustCaption: TrustCaptionPlacement
     let faceTint: ArgbColor?
 
-    /// `trustCaption` selects how the provenance signal is carried: `.docked`
-    /// (default) composes the verbatim caption at the bottom; `.hostedTypeRow`
-    /// renders no kernel caption because the host carries the claim via its own
-    /// "Pass type" row — the audited C2 concession (see `TrustCaptionPlacement`
-    /// and SCANNABLE_CARD_THREAT_MODEL.md).
-    public init(
-        card: ScannableCard,
-        showLabel: Bool = true,
-        trustCaption: TrustCaptionPlacement = .docked,
-        faceTint: ArgbColor? = nil
-    ) {
+    public init(card: ScannableCard, showLabel: Bool = true, faceTint: ArgbColor? = nil) {
         self.card = card
         self.showLabel = showLabel
-        self.trustCaption = trustCaption
         self.faceTint = faceTint
     }
 
@@ -67,16 +24,11 @@ public struct ScannableCardScreen: View {
             } else {
                 untintedBody
             }
-            if rendersKernelCaption {
-                ScannableCardTrustCaption()
-                    .frame(maxWidth: .infinity)
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// Today's surface, kept verbatim for every pre-tint caller: label above,
-    /// code + payload caption on the white backing.
+    /// Label above, code and payload on the white backing.
     @ViewBuilder
     private var untintedBody: some View {
         if showLabel {
@@ -89,15 +41,19 @@ public struct ScannableCardScreen: View {
                 .padding(.vertical, 16)
                 .frame(maxWidth: .infinity)
         }
-        // The detail surface is the one place large enough for the POS-scan payload
-        // caption (GH #102); opting in means the view manages its own a11y (image
-        // hidden, caption announced), so no blanket accessibilityHidden here.
-        ScannableCardView(card: card, showPayloadCaption: true)
-            .padding(Self.codePadding)
-            .background(Self.scanCodePanel, in: RoundedRectangle(cornerRadius: Self.panelRadius))
-            .environment(\.colorScheme, .light)
-            .padding(Self.screenMargin)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        VStack(spacing: 12) {
+            // The payload below announces the code.
+            ScannableCodeImage(card: card, imageDescription: nil)
+            Text(isolated(card.payload))
+                .font(.system(.footnote, design: .monospaced))
+                .multilineTextAlignment(.center)
+                .textSelection(.enabled)
+        }
+        .padding(Self.codePadding)
+        .background(Self.scanCodePanel, in: RoundedRectangle(cornerRadius: Self.panelRadius))
+        .environment(\.colorScheme, .light)
+        .padding(Self.screenMargin)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// The tinted card (Android `CodeCard`): tinted face, white code panel,
@@ -151,16 +107,6 @@ public struct ScannableCardScreen: View {
     static func facePaint(_ faceTint: ArgbColor?) -> FacePaint? {
         guard faceIsTinted(faceTint), let faceTint else { return nil }
         return FacePaint(face: faceTint.swiftUIColor, ink: inkOn(faceTint))
-    }
-
-    /// Exhaustive over the placement (mirror of Android's `when`): a future
-    /// placement case forces a compile-time decision here instead of silently
-    /// omitting the caption — the wrong failure direction on a trust surface.
-    var rendersKernelCaption: Bool {
-        switch trustCaption {
-        case .docked: return true
-        case .hostedTypeRow: return false
-        }
     }
 
     /// White padding around the code; the scan quiet zone is in the raster.

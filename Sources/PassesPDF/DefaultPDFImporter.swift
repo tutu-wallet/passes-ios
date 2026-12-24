@@ -31,7 +31,7 @@ package final class DefaultPDFImporter: PDFImporter {
         }
     }
 
-    /// 600 x 800 is well inside the renderer's 4 MP cap and near the 4:3 tile it fills.
+    /// 600 x 800, a 3:4 portrait, is well inside the renderer's 4 MP cap.
     package static let thumbWidthPx: Int = 600
     package static let thumbHeightPx: Int = 800
 

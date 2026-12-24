@@ -1,3 +1,4 @@
+import PassesUICore
 import SwiftUI
 
 /// Non-suppressible expired/voided overlay over the parent. Mirror of Android's
@@ -29,18 +30,20 @@ public struct ExpiredOverlay: View {
             Color.black.opacity(Double(scrimAlpha) / 255.0)
             Text(stateLabel)
                 .foregroundColor(
-                    (style?.pillForeground ?? UnverifiedArtifactStyle.placeholder.captionForeground).swiftUIColor
+                    (style?.pillForeground ?? Self.unthemedPillForeground).swiftUIColor
                 )
                 .padding(.horizontal, 24)
                 .padding(.vertical, 8)
                 .background(
                     RoundedRectangle(cornerRadius: 100)
                         .fill(
-                            (style?.pillBackground ?? UnverifiedArtifactStyle.placeholder.captionBackground)
-                                .swiftUIColor)
+                            (style?.pillBackground ?? Self.unthemedPillBackground).swiftUIColor)
                 )
         }
     }
+
+    private static let unthemedPillForeground = ArgbColor(argb: 0xFF202020)
+    private static let unthemedPillBackground = ArgbColor(argb: 0xFFF2F2F2)
 
     private var stateLabel: String {
         switch state {

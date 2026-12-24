@@ -26,16 +26,23 @@ extension View {
 }
 
 extension DocumentSemantics {
-    /// Neutral grayscale placeholder so previews and tests render without a
-    /// host theme. Hosts MUST override in production.
+    /// Neutral grayscale for previews and tests. Hosts MUST override in production.
     public static let placeholder = DocumentSemantics(
-        captionBackground: ArgbColor(argb: 0xFF202020),
-        captionForeground: ArgbColor(argb: 0xFFFFFFFF),
-        tileBackground: ArgbColor(argb: 0xFFF5F5F5),
-        tileForeground: ArgbColor(argb: 0xFF202020),
-        tileLabelForeground: ArgbColor(argb: 0xFF606060),
-        laneBackground: ArgbColor(argb: 0xFFEEEEEE),
-        documentBadgeBackground: ArgbColor(argb: 0xFFD0D0D0),
-        documentBadgeForeground: ArgbColor(argb: 0xFF202020)
+        frameBackground: ArgbColor(argb: 0xFFEEEEEE),
+        fullScreenBannerBackground: ArgbColor(argb: 0xFFD0D0D0),
+        fullScreenBannerForeground: ArgbColor(argb: 0xFF202020)
     )
+}
+
+extension ArgbColor {
+    /// Also in `PassesUI`, since neither UI module imports the other.
+    var swiftUIColor: Color {
+        Color(
+            .sRGB,
+            red: Double(red) / 255.0,
+            green: Double(green) / 255.0,
+            blue: Double(blue) / 255.0,
+            opacity: Double(alpha) / 255.0
+        )
+    }
 }

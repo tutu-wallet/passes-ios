@@ -185,8 +185,8 @@ public protocol PassRepository: Sendable {
     /// Cold stream of `ScannableCard` rows sorted by `created_at_epoch_ms` descending.
     /// Emits the current snapshot on subscribe and re-emits on insert / delete. Unlike
     /// the pass and document lanes, the full card materializes here — there are no large
-    /// blob columns to defer, and the consumer's tile renderer needs the payload to
-    /// re-encode the barcode at render time.
+    /// blob columns to defer, and a detail surface needs the payload to re-encode the
+    /// barcode at render time.
     func observeScannableCards() -> AsyncStream<[ScannableCard]>
 
     /// Releases the underlying database connection. Idempotent: calling `close` more than

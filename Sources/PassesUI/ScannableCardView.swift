@@ -2,54 +2,22 @@ import PassesCore
 import PassesUICore
 import SwiftUI
 
-/// Renders a `ScannableCard`'s barcode as a 1-bit-per-module raster through
-/// `PassesCore.BarcodeEncoder` (ADR `passes-ui-2`, revised). A structurally
-/// invalid 1D payload degrades to the clear placeholder so the surface still
-/// composes.
-///
-/// Minimum on-screen sizes mirror `BarcodeView`: 240 pt square for QR, 320 x 96 pt for the four
-/// 1D symbologies. They include the symbology's quiet zone, which the raster holds in modules.
-///
-/// When `showPayloadCaption` is true the encoded payload is rendered as a monospace,
-/// user-selectable caption beneath the barcode — a fallback for when a point-of-sale
-/// scanner cannot read the code (GH #102). The caption is FSI/PDI isolated as
-/// defense-in-depth on top of the create-boundary control-char rejection. Default false;
-/// only `ScannableCardScreen` opts in (tile / row registers are identification-sized).
-///
-/// Mirror of Android's `is.walt.passes.ui.ScannableCardView`.
+/// The card's code alone, described by its label; a code that cannot be drawn leaves a described blank.
+/// It draws no provenance signal: `SECURITY.md`, "What a host must do".
 public struct ScannableCardView: View {
     let card: ScannableCard
-    let showPayloadCaption: Bool
 
-    public init(card: ScannableCard, showPayloadCaption: Bool = false) {
+    public init(card: ScannableCard) {
         self.card = card
-        self.showPayloadCaption = showPayloadCaption
     }
 
     public var body: some View {
-        VStack(spacing: 12) {
-            // With the caption on, hide the rendered image from VoiceOver so the
-            // payload caption (the announce-worthy fallback) is not double-announced.
-            ScannableCodeImage(
-                card: card,
-                imageDescription: showPayloadCaption ? nil : card.label
-            )
-            if showPayloadCaption {
-                Text(isolated(card.payload))
-                    .font(.system(.footnote, design: .monospaced))
-                    .multilineTextAlignment(.center)
-                    .textSelection(.enabled)
-            }
-        }
+        ScannableCodeImage(card: card, imageDescription: card.label)
     }
 }
 
-/// The code raster with its failure placeholder, shared by `ScannableCardView`
-/// and the tinted `ScannableCardScreen` card (mirror of Android's
-/// `ScannableCodeImage`). `imageDescription: nil` hides the RENDERED image only
-/// — the caller's own texts announce the card; the failure arm always keeps its
-/// label, because hiding it would leave a silent blank rectangle, the worst
-/// a11y failure mode.
+/// The code raster or its failure placeholder. A nil `imageDescription` hides the rendered image only,
+/// where the caller's text announces it; the failure arm always keeps its label.
 struct ScannableCodeImage: View {
     let card: ScannableCard
     let imageDescription: String?
@@ -66,6 +34,7 @@ struct ScannableCodeImage: View {
             } else {
                 Color.clear
                     .frame(minWidth: minWidth, minHeight: minHeight)
+                    .accessibilityElement()
                     .accessibilityLabel(Text("Barcode failed to render"))
             }
         }
@@ -104,15 +73,8 @@ enum CodeRenderPolicy: Equatable {
     /// than its parent, so the surrounding layout cannot be dragged
     /// off-screen (ios-ra9).
     case stretchToWidth(barHeight: CGFloat)
-    /// Wide 2D symbol (stacked rows — PDF417): preserve aspect since data
-    /// rides both axes, bounded by the parent width (the ios-ra9 rule),
-    /// letterboxing down to at least `minHeight`. Floor derived from the
-    /// writer's measured output at the pinned EC (2.7-3.5:1 across the
-    /// payload range): 320 wide yields 91-117 natural height, so the 90
-    /// floor never distorts and only guards a degenerate parent. Inside
-    /// `ScannableCardTile`'s hard 132 x 40 frame the floor over-reports
-    /// height, exactly as the 1D formats' fixed bar band already does in
-    /// that slot — the tile inherits, not worsens, that behavior.
+    /// Wide 2D symbol (PDF417): keep the aspect, since data rides both axes, within the parent's width
+    /// and at least `minHeight` tall.
     case fitToWidth(minHeight: CGFloat)
 }
 

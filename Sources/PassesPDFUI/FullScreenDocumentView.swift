@@ -2,30 +2,8 @@ import PassesImage
 import PassesPDFCore
 import SwiftUI
 
-/// Full-screen detail surface for a `Document` (generalized past PDF-only by
-/// wpass-pl7.4's mirror, ios-dts.12). The ONLY place inside `PassesPDFUI`
-/// where pinch-zoom and pan are available; inline `DocumentView` is fixed 1x.
-///
-/// Like `DocumentView`, a dispatcher on the sealed `Document` arm set:
-/// `PDFDocument` gets a swipeable pager of zoomable stored-raster pages;
-/// `ImageDocument` gets a single zoomable image over the §7 bounded decode;
-/// `BarcodedImageDocument` (wpass-8lu) routes to the SAME image surface for
-/// its image half — the barcode half is consumer-composed with `PassesUI`.
-/// Backend handles are kind-specific and optional, exactly as on
-/// `DocumentView`: `pages` for the PDF arm, the `imageSource`/`imageDecoder`
-/// pair for the image arms; a missing pair fails fast.
-///
-/// Trust contract:
-///
-///  - The non-suppressible `DocumentTrustCaption` is docked to the bottom
-///    edge as a SIBLING of the arm dispatch, structurally outside every
-///    arm's zoom transform (ADR 0005 Z.8) — no arm can scale, translate, or
-///    overdraw it (the zoom clip lives on `ZoomableContent`'s unscaled
-///    ancestor; see the clip lesson there).
-///  - Zoom is purely view-side. No share / export / print / open-with
-///    affordance (ADR 0005 D8).
-///  - PDF pixels are stored Walt-produced rasters (render-once, ios-dts.16);
-///    image pixels come only from the caller-supplied bounded decoder.
+/// A `Document` full screen, with pinch-zoom, pan and a close control; backends are as on `DocumentView`.
+/// No provenance is drawn: `SECURITY.md` says where this surface may be entered from.
 public struct FullScreenDocumentView: View {
     public let doc: any Document
     public let pages: (any DocumentPageSource)?
@@ -77,12 +55,7 @@ public struct FullScreenDocumentView: View {
     public var body: some View {
         let style = semantics ?? .placeholder
         ZStack(alignment: .topLeading) {
-            VStack(spacing: 0) {
-                arm(style: style)
-                // Sibling of the arm dispatch (Z.8): outside every zoom
-                // transform (the clip rule lives on ZoomableContent).
-                DocumentTrustCaption()
-            }
+            arm(style: style)
             if let closeButton {
                 closeButton(onClose)
             } else {
@@ -93,7 +66,7 @@ public struct FullScreenDocumentView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(style.laneBackground.swiftUIColor)
+        .background(style.frameBackground.swiftUIColor)
     }
 
     @ViewBuilder

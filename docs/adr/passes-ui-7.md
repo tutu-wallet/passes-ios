@@ -22,24 +22,21 @@ The colour of an item's face or pass tile has one of four sources, and none depe
 **Kernel surface.** `ScannableCardScreen(faceTint:)` and `DocumentView(faceTint:)` let the consumer tint the card face without reimplementing these surfaces. Both are presentation-only:
 
 - The tint reaches the card face only; the panel behind a code stays literally white in both themes and the rasterised page renders identically tinted or not.
-- Neither parameter can suppress the barcode, the payload readback or the trust caption (the C2 note): `faceTint` is not a second route to the C2 bypass the `HostedTypeRow` concession audits. No test pins that the barcode, readback and caption survive a tint; `ScannableCardSurfaceLockTests` and `DocumentSurfaceLockTests` pin the two initialisers' parameter shapes.
-- Ink on a tinted face derives from the tint's luminance at >= 4.5:1, so the in-words provenance signal cannot be tuned away by a hostile or careless tint.
+- Neither parameter can suppress the barcode, the payload readback or the document. `ScannableCardSurfaceLockTests` and `DocumentSurfaceLockTests` pin the two initialisers' parameter shapes, `QuietZonePaintTests` that the barcode survives a tint and `ScannableCardNoCaptionTests` that the readback does.
+- Ink on a tinted card face derives from the tint's luminance at >= 4.5:1, so an opaque tint cannot hide the label or the readback.
+- With no tint, the card screen draws no face (label above, payload on the white code panel), and the document frame takes the host's `DocumentSemantics.frameBackground`. That colour and the banner colours, `fullScreenBannerBackground` and `fullScreenBannerForeground`, are bound by the colour rules above. Android's card screen draws a face in the theme's surface colour there, and its document views fail outside a theme where iOS draws a neutral placeholder.
 - The kernel stores no colour. No `ScannableCard` or `Document` model or storage column carries one; which colour an item wears is consumer state.
 - Both arms decide "is this a tint" through the shared `faceIsTinted` predicate (`PassesUICore.FaceTint`, pinned by `FaceTintTests`), so a fully transparent tint falls back to the untinted default on either arm.
 
 **Out of bounds without amending this record:** an item colour, face tint or pass tile colour chosen or varied by signature status, verification outcome or signing identity, in the kernel or on a host's list; one chosen or varied by an identity the pass file claims, except a palette tint on that pass's own tile; a colour from a pass file, or derived from one, outside `PassFront` and that pass's tile; a colour field on the scannable card or document models or their storage tables; a `faceTint`, or any colour parameter, reaching the code panel or the page render.
 
-## List rows: the host's own
+## Lists: the host's own
 
-An earlier concession permitted `ScannableCardRowTile`, a flat kernel row for a list that mixes the classes. It was withdrawn and the view deleted. A host's list now stands on the five conditions of `passes-ui-6`, with items of the host's own making; the kernel's row does not come back with them. A kernel list surface amends both records.
+The kernel ships no list item, tile or lane. A host's list stands on the five conditions of `passes-ui-6`, with items of the host's own making. A kernel list surface amends both records.
 
-`ScannableCardTile` and its four-distinguisher contract are unchanged in the kernel. It draws a code, so it is no item for such a list.
+No code is drawn on a list, from a payload or from a pass's barcode (`passes-ui-6`, condition 4). `CompactCodeView` is for a small preview off the list, or a code form's own code, and takes only a payload, a format and a spoken description.
 
-## Code on a list face: withdrawn
-
-An earlier concession let a host render a scannable card's code on its list item through `CompactCodeView`. Condition 4 of `passes-ui-6` ends it: no code is drawn on a list, from a payload or from a pass's barcode. `CompactCodeView` stays for a small preview off the list and takes only a payload, a format and a spoken description.
-
-## Document lane (Android ADR 0005 D1.C / D1.L mirrors)
+## Documents on a list (Android ADR 0005 D1.C / D1.L mirrors)
 
 - **D1.C:** a document takes a class colour like every other class. The class is told by the class label and the "Pass type" row, never by colour.
 - **D1.L:** a host may list documents together with the other classes under `passes-ui-6`, provided documents never masquerade as passes in the model. Its item draws no page and no thumbnail (`passes-ui-6`, condition 4).

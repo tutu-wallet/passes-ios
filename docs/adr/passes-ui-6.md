@@ -1,6 +1,6 @@
 # passes-ui-6: The host's list, the surfaces near it and the trust-presentation boundary
 
-The kernel draws no list for a host that shows passes, codes and documents together. This ADR says what such a list must hold, what two surfaces near it may borrow from it, how an import surface and the surface after a save state a pass's status, and where the trust-presentation boundary sits. Colour rules are in `passes-ui-7`.
+The kernel ships no list item, tile or lane for any class. This ADR says what a host's list must hold, what two surfaces near it may borrow from it, how an import surface and the surface after a save state a pass's status, and where the trust-presentation boundary sits. Colour rules are in `passes-ui-7`.
 
 It is the iOS anchor for Android's [`SCANNABLE_CARD_THREAT_MODEL.md`](https://github.com/tutu-wallet/passes-android/blob/1b11120/docs/SCANNABLE_CARD_THREAT_MODEL.md) at `1b11120`, which is canonical: the sections "the consumer's list", "a tile off the list", "a pkpass's signature status in the host's Details section" and "the status words on an import surface and straight after a save". The reasons, the accepted residual risks and the tests a host owes are recorded there and apply in full. The conditions are restated here because the kernel cannot check any of them, so a host has to find them. Where iOS differs, this record says so. Dropping or weakening any condition or bound here amends this record too.
 
@@ -13,7 +13,7 @@ It is the iOS anchor for Android's [`SCANNABLE_CARD_THREAT_MODEL.md`](https://gi
 
 ## The host's list
 
-A list may interleave the classes or keep each in its own section. An archive, or any other in-app view whose items open their detail surfaces, is one of the host's lists and owes the same. A widget is not one. An in-app view that lists stored items and opens none owes conditions 1 to 4. The host builds its items itself: `ScannableCardTile`, `DocumentTile` and `DocumentsLane` are not items for such a list. All five conditions hold together:
+A list may interleave the classes or keep each in its own section. An archive, or any other in-app view whose items open their detail surfaces, is one of the host's lists and owes the same. A widget is not one. An in-app view that lists stored items and opens none owes conditions 1 to 4. The host builds its items itself, and a kernel list surface amends this record and `passes-ui-7`. All five conditions hold together:
 
 1. **No signature or verified affordance on any item of any class.** Signature status stays off the list, in words and in marks.
 2. **Every user-created and document item carries its class label.** It is visible without interaction and never truncated, displaced or covered by text from the user, a file or an issuer. The item's accessibility label names the class.
@@ -30,7 +30,7 @@ A list may interleave the classes or keep each in its own section. An archive, o
    - *The cache.* A host that keeps a `PassImageCache` clears it once a deleted entry's row and its removal sheet have both left the screen.
    - *Where.* Each tile has a size and position fixed by the host, the same on every item of its class. No pixel or colour from the pass file, or derived from it, reaches outside the pass tile, and both are the same at every signature status. The tile's touch area stays inside it too.
    - *What stays outside.* The pass mark, the class label, the item's text and its controls sit on the host's surface in host colours.
-5. **The detail surface states what the item is.** A user-created or document item opens a detail surface that carries the host's "Pass type" row or the kernel's own caption. A pass item opens a detail surface that states its signature status in words: on `PassFront`'s badge, or in the words of `signatureStatusWords` under the bounds in `SECURITY.md`.
+5. **The detail surface states what the item is.** A user-created or document item opens a detail surface that carries the host's "Pass type" row, the only provenance signal there: no kernel card or document surface draws one. The row names the artifact class in the host's own words ("PDF", "Scanned"), never in words from the user or a file, and never as a kind of pass. It may sit in a collapsed Details section on that surface; host chrome may add to it, never replace it. For a document, D5.T in Android's [`0005-pdf-document-support.md`](https://github.com/tutu-wallet/passes-android/blob/1b11120/docs/adr/0005-pdf-document-support.md) is the source of the rule, of the accepted residual risk of a full-screen document and of the tests. A pass item opens a detail surface that states its signature status in words: on `PassFront`'s badge, or in the words of `signatureStatusWords` under the bounds in `SECURITY.md`.
 
 **Why a pass mark.** A pass item shows the issuer's text and may wear the issuer's colour. Without a mark, a pass is told apart only by what it lacks, and issuer content can supply that. The mark is the one part of the item that nothing in the file can draw, move or remove.
 
@@ -86,7 +86,9 @@ An after-save surface does not count as stating the status before a save: a host
 
 ## Trust-presentation boundary
 
-A consumer detail that composes kernel primitives (`BarcodeView`) inside its own ticket card instead of mounting `PassFront` takes over two signals:
+A consumer detail that composes kernel primitives (`BarcodeView`) inside its own ticket card instead of mounting `PassFront` takes over two signals, signature status and expiry:
 
-- **Kernel-guaranteed only where the kernel view is mounted with its defaults:** `ExpiredOverlay` inside `PassFront` (suppressible only through the bounded `showExpiredOverlay` opt-out, after which the host must disclose the state), and the provenance caption inside `ScannableCardScreen` / `ScannableCardTile` (omitted only under the audited `hostedTypeRow` placement).
-- **Consumer-owned when composing primitives directly:** a trust caption stating signature status in the words `signatureStatusWords` returns for the kernel's `SignatureStatus` classification (never a stronger claim than the classification supports; a self-signed pass is signed), and an expired treatment derived from the pass's own dates. `ScannableCodePanel` carries no provenance caption, so the host's own "Pass type" row stands in for it. Beyond `PassFront`'s two bounded opt-outs and the `hostedTypeRow` placement, the kernel offers no suppressible variant of its badged views; a consumer that wants kernel-guaranteed presentation mounts the kernel view.
+- **Kernel-guaranteed only where the kernel view is mounted with its defaults:** the signature badge and `ExpiredOverlay` inside `PassFront`, each suppressible only through its bounded opt-out, after which the host discloses the state itself.
+- **Consumer-owned when composing primitives directly:** a trust caption stating signature status in the words `signatureStatusWords` returns for the kernel's `SignatureStatus` classification (never a stronger claim than the classification supports; a self-signed pass is signed), and an expired treatment derived from the pass's own dates. A consumer that wants kernel-guaranteed status presentation mounts `PassFront`.
+
+On every card and document surface provenance is the host's, in its "Pass type" row (`SECURITY.md`).

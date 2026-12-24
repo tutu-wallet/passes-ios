@@ -33,13 +33,8 @@ public struct PageImageHandle: Sendable {
 /// recycling an image still being painted.
 public let defaultPageWindow: Int = 5
 
-/// Bounded RAM-bounded cache for page images produced by
-/// ``PDFThumbnailViewModel``. Hoist a single instance to list scope so
-/// every visible row shares a fixed cap — but scope ONE cache per surface
-/// resolution: keys are (document, page) only, so sharing a cache between
-/// surfaces that decode at different `maxPixelSize` serves whichever
-/// resolution landed first. `clear()` is the only public-mutation surface;
-/// the surface lock test pins this.
+/// Page images for one document surface, evicted LRU. Keys are (document, page), so surfaces that decode
+/// at different `maxPixelSize` need caches of their own. `clear()` is the only public mutation.
 public final class PDFThumbnailCache: @unchecked Sendable {
     private let backing: RenderedPageCache<PageImage>
     private let lock = NSLock()
@@ -85,17 +80,8 @@ public struct ThumbnailRenderContext: Sendable {
     }
 }
 
-/// SwiftUI-friendly facade over a ``PassesPDFCore/DocumentPageSource`` for a
-/// single page. The view model owns the load-task lifetime so consuming
-/// rows do not have to reimplement cancellation, cache discipline, or
-/// telemetry routing. Mirror of Android's `rememberPdfThumbnail`
-/// composable, reshaped by ios-dts.16: it loads a stored first-party
-/// raster instead of driving a renderer.
-///
-/// Trust posture (ADR 0005 D4 / D7 / D8 + ios-dts.16): the view model
-/// exposes only `state` — a ``PDFThumbnailState`` arm with no
-/// extraction-shaped fields — and consumes only Walt-produced raster bytes.
-/// The original document bytes are unreachable from this module.
+/// Loads one page's stored raster and owns the load task. It has no renderer and no original bytes,
+/// and `state` has no field that could carry extracted text or metadata.
 @MainActor
 @Observable
 public final class PDFThumbnailViewModel {

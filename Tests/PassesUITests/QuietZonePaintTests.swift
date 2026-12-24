@@ -28,7 +28,7 @@ struct QuietZonePaintTests {
 
     @Test func untintedCardScreen() throws {
         try expectQuietZones("ScannableCardScreen", widths: [360, 800]) { card, _ in
-            AnyView(ScannableCardScreen(card: card, showLabel: false, trustCaption: .hostedTypeRow))
+            AnyView(ScannableCardScreen(card: card, showLabel: false))
         }
     }
 
@@ -36,7 +36,7 @@ struct QuietZonePaintTests {
         try expectQuietZones("ScannableCardScreen tinted", widths: [360, 800]) { card, _ in
             AnyView(
                 ScannableCardScreen(
-                    card: card, showLabel: false, trustCaption: .hostedTypeRow,
+                    card: card, showLabel: false,
                     faceTint: ArgbColor(argb: 0xFF90_C090)))
         }
     }

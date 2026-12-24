@@ -19,16 +19,7 @@ public enum BidiIsolation {
     /// strings in bidi-sensitive surfaces (UAX #9 §3.4 isolate formatting
     /// characters).
     ///
-    /// Used in `PassesUI` (security sheets — verbatim URL / phone / email / org
-    /// name) and in `PassesPDFUI` (document tile — user-controlled `displayLabel`
-    /// / filename). Both surfaces combine this with consumer-side `Cf`/`Cc`
-    /// rejection so the displayed string is rendered as-typed; an attacker can no
-    /// longer craft a value that looks visually like a trusted string while
-    /// parsing as a hostile one.
-    ///
-    /// Lives in `PassesUICore` so it does not have to be duplicated between
-    /// `PassesUI` and `PassesPDFUI`; a duplicated bidi fence is exactly the kind
-    /// of trust-claim-bearing logic the kernel commits NOT to parallel-implement.
+    /// Lives in `PassesUICore` so that no surface module keeps a fence of its own.
     public static func isolated(_ s: String) -> String {
         "\(fsi)\(s)\(pdi)"
     }
