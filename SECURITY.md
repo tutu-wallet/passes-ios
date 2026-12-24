@@ -47,6 +47,15 @@ Implementations of the public protocols in this package MUST uphold:
   image. Hashes and the signature are over each entry's bytes as shipped. An archive
   read from a stream stops being read once it passes the size cap, whatever
   size the source declares.
+- **Pass images are decoded in Swift.** `BoundedImage` reads PNG with a decoder of the kernel's own
+  (`docs/adr/passes-ui-9.md`), so no platform image codec sees pass image bytes. A source over
+  4096 x 4096 pixels of area or 65,535 on a side is refused from its header. The output is sampled
+  down to the caller's `ImageRenderBounds` and never enlarged, and at most two decodes run at once.
+  The view fits the image, never stretching it, and is at most twice as tall as the width it is
+  offered and twenty times as wide as the height it is offered, so a file's shape cannot take over a
+  layout. Only the chunks that carry the picture are read, inflated no further than the header
+  allows; a colour profile is capped at 256 KiB and read as numbers. The system zlib inflates both,
+  in the app process. No CRC is checked. The image drawn is built from the decoder's own pixels.
 - **Bundles of archives are capped at the outer layer.** A `.pkpasses` file is a
   ZIP of ZIPs, and the per-archive limits above bound only one archive.
   `PassBundleReader` applies `BundleConfig` caps (entry count, per-entry and
@@ -184,14 +193,23 @@ bounds set there apply in full, with the tests a host owes. `docs/adr/passes-ui-
      class and never approval, has 3:1 contrast or better, and sits in host colours on the
      host's surface, outside the pass tile, where no supplied text reaches it. The item's
      accessibility label names its `PassType`.
-  4. No item draws an image, a page or a code, from a pass file, a document, a payload or a
-     pass's barcode. A tile of host-fixed size and position may show the pass file's
-     `backgroundColor` or a colour of the host's, with at most a letter or a glyph. Nothing of the
-     file's colour reaches outside it, and nothing is stated by the tile alone.
+  4. No item draws a page or a code, a document's thumbnail, or an image from a document, a
+     payload or the user's picker. A tile of host-fixed size and position may show the pass file's
+     `backgroundColor` or a colour of the host's, with at most a letter or a glyph, and on a pass
+     one image from the pass file, the same at every status, drawn by `BoundedImage` with
+     `ImageRenderBounds` near twice the tile's size in pixels. Nothing of the file's pixels or colour
+     reaches outside it, nor does its touch area, and nothing is stated by the tile alone.
   5. Each item opens a detail surface. A pass's states its signature status in words; any other
      item's shows the host's "Pass type" row or the kernel's own caption.
+- **Draw pass images only through `BoundedImage`.** A host decodes their bytes with no platform
+  image codec or image loader of its own. A host that keeps a `PassImageCache` clears it once a
+  deleted pass's row and its removal sheet have both left the screen: the cache holds decoded pixels,
+  in memory only, until then, and the kernel cannot see a deletion. A view holds its own image for as
+  long as it lives, after `clear()` too. On an import surface and an after-save surface the host
+  uses no cache it keeps.
 - **Off the list, two surfaces may draw an entry's tile:** a window that asks whether to remove
-  that entry, and a confirm that lists the passes of a bundle. Conditions 1 to 4 hold there.
+  that entry, and a confirm that lists the passes of a bundle. Conditions 1 to 4 hold there, and a
+  bundle confirm's tiles show no image from the file.
   Every pass a bundle would save has a row, and the rows state no status. The host never says or
   implies that any of them is verified or comes from the organisation it names, and draws no mark
   of approval there. Supplied text is bidi-isolated and never covers or displaces the question or

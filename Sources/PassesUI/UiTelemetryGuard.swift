@@ -1,11 +1,8 @@
 import Foundation
 import PassesCore
 
-/// PII-disciplined telemetry surface for `PassesUI`. Mirror of Android's
-/// `is.walt.passes.ui.UiTelemetryGuard`. Every method takes enums and primitives
-/// only - never free-form strings or `Pass` / `PassField` instances. Adding a
-/// String / Pass / PassField parameter to any method below is a security-policy
-/// change.
+/// Telemetry for `PassesUI`. Methods take enums only, never strings, `Pass` or `PassField`: adding one is a
+/// security-policy change.
 public protocol UiTelemetryGuard: Sendable {
     func onPassRendered(type: PassType, signatureBand: SignatureBand)
     func onPassBackOpened(type: PassType)
@@ -57,8 +54,7 @@ public enum BarcodeCreateKind: Sendable, CaseIterable {
 
 /// Why an image-decode attempt was refused.
 public enum ImageDecodeRejection: Sendable, CaseIterable {
-    case exceedsWidth
-    case exceedsHeight
+    case notPng
     case exceedsArea
     case malformed
     case other
