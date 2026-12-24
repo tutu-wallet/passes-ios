@@ -1,6 +1,6 @@
 import Foundation
 
-/// The caps a `ZipStreamReader` enforces. All are set by the caller; a negative value reads as zero.
+/// The caps of `ZipStreamReader`, and of `ZipStreamWriter` bar `maxDirectoryEntries`. Negative reads as zero.
 public struct ZipStreamLimits: Sendable, Equatable {
     /// Compressed bytes of the whole archive, central directory, end record and padding included. It
     /// also bounds the work of a read, since a stream can take input without producing output.
@@ -141,8 +141,9 @@ public enum ZipLimit: Sendable, Equatable, CaseIterable {
 ///
 /// Entries are read from their local headers in archive order. The central directory and end record
 /// are then checked against them: same entries, order, names, offsets, sizes and checksums. Only
-/// stored and DEFLATE entries are read. Records that would lead a reader
-/// starting from the end elsewhere are refused. Safe to call concurrently on distinct sources.
+/// stored and DEFLATE entries are read. Central and end records that would lead a reader starting from the
+/// end, or following a ZIP64 locator, elsewhere are refused. Entry content is not searched. Safe to call
+/// concurrently on distinct sources.
 public struct ZipStreamReader: Sendable {
     /// Longest entry name accepted, in UTF-8 bytes.
     public static let maxNameBytes = 1024

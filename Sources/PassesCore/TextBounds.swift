@@ -16,21 +16,41 @@ package enum TextBounds {
         var kept = String.UnicodeScalarView()
         var attached = 0
         var flags = 0
-        var previous: Unicode.Scalar?
         var dropped = false
         for scalar in text.unicodeScalars {
-            attached = attaches(scalar, after: previous) ? attached + 1 : 0
-            flags = (0x1F1E6...0x1F1FF).contains(scalar.value) ? flags + 1 : 0
-            previous = scalar
-            if attached <= maxAttachedRun, flags <= maxFlagRun {
+            // Judged after the last character kept, so that a second pass finds nothing more to drop.
+            let run = attaches(scalar, after: kept.last) ? attached + 1 : 0
+            let row = isFlag(scalar) ? flags + 1 : 0
+            if run <= maxAttachedRun, row <= maxFlagRun {
                 kept.append(scalar)
+                (attached, flags) = (run, row)
                 continue
             }
-            // A joiner left at the cut would join what follows onto the run.
-            while kept.last == zeroWidthJoiner { kept.removeLast() }
             dropped = true
+            // A joiner left at the cut would join what follows onto the run.
+            guard kept.last == zeroWidthJoiner else { continue }
+            while kept.last == zeroWidthJoiner { kept.removeLast() }
+            (attached, flags) = runs(endingIn: kept)
         }
         return dropped ? String(kept) : text
+    }
+
+    /// The attached run and the flags that `kept` ends in.
+    private static func runs(endingIn kept: String.UnicodeScalarView) -> (attached: Int, flags: Int) {
+        var attached = 0
+        var index = kept.endIndex
+        while index > kept.startIndex {
+            let at = kept.index(before: index)
+            let previous = at > kept.startIndex ? kept[kept.index(before: at)] : nil
+            guard attaches(kept[at], after: previous) else { break }
+            attached += 1
+            index = at
+        }
+        return (attached, kept.reversed().prefix(while: isFlag).count)
+    }
+
+    private static func isFlag(_ scalar: Unicode.Scalar) -> Bool {
+        (0x1F1E6...0x1F1FF).contains(scalar.value)
     }
 
     /// Marks, extenders, joiners, runs of prepending signs or leading jamo, jamo vowels and finals,

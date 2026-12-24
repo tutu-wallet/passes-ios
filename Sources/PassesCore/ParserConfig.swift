@@ -10,7 +10,7 @@ public struct ParserConfig: Sendable, Equatable {
     public let maxJsonStringBytes: Int
     public let maxImagePixelCount: Int
     public let maxLocaleCount: Int
-    public let acceptUnsignedArchives: Bool
+    public internal(set) var acceptUnsignedArchives: Bool
     public let acceptSelfSignedCertificates: Bool
     public let maxInflatedBytes: Int64
     /// Text caps count UTF-16 units, as passes-android counts chars. Stored rows load under the defaults

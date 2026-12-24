@@ -61,7 +61,23 @@ Implementations of the public protocols in this package MUST uphold:
   central directory and end record to match the entries. A truncated or
   inconsistent archive never reads as complete. Entries delivered before a
   refusal stay delivered, so a caller that needs all or nothing stages them.
-  What it accepts is one archive (`docs/adr/zip-reader-1.md`).
+  In what it accepts, the central directory and end record hold nothing that leads a reader starting
+  from the end, or following a ZIP64 locator, to another archive; entry content is not searched
+  (`docs/adr/zip-reader-1.md`).
+- **The ZIP writer holds to the reader's rules.** `ZipStreamWriter` checks names and limits before
+  bytes reach the caller's sink, refuses a file that is itself a symbolic link, holds its buffers and a
+  directory record per entry, logs nothing and deletes nothing. An archive is complete only once
+  `finish` returns (`docs/adr/zip-writer-1.md`).
+- **An encoded pass is unsigned and partial.** `PassEncoder` writes `pass.json`, `manifest.json`, the
+  images and the `.strings` tables that `Pass` holds, and no `signature`: it reads back as
+  `.unsigned`, and `ParserConfig.strict` refuses it. It does not claim to be the issuer's file, to
+  keep the signature status the pass was imported with, or to hold what `Pass` does not, the pass
+  type and team identifiers, `webServiceURL`, `authenticationToken` and `nfc` among them. The manifest
+  is an integrity index, not provenance. Success means the parser read the bytes back to an equal
+  `Pass`, bar a barcode it drops for its charset, which is written as it is and reported
+  (`docs/adr/pass-model-1.md`). Text that was shortened or left out when a stored row loaded stays
+  so. The archive holds the pass in the clear, so a host protects and removes it as it does the
+  original.
 - **Text limits.** Directory entries count towards the entry limit. The byte and mark limits
   on names and keys, the run limits and the link limit are fixed; the rest are `ParserConfig`
   defaults.

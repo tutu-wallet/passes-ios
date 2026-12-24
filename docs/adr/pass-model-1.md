@@ -40,3 +40,24 @@ A pass carrying one of these is now refused whole:
 - `UTC` or `GMT` for the offset
 - a space before, inside or after the text, and text after the offset (`ZZ`, `+05:30:`)
 - more than nine fraction digits
+
+## Encoding
+
+`PassEncoder` writes a `Pass` as an unsigned `.pkpass`, as passes-android's does, with these
+differences.
+
+- The parser reads the archive back before it is returned, under the caller's `ParserConfig` with
+  unsigned archives accepted. A limit it reports is the result's limit.
+- Where Android normalises or drops part of a `Pass`, the result is `.unrepresentable`: a currency
+  code that is not upper case or is past the fourth, a transit type off a boarding pass or none on
+  one, an image that is no PNG, a locale with no image in `localizedImages`, text the parser would
+  shorten and a colour outside 24 bits. No pass loaded from storage holds any of these.
+- A barcode the parser drops, a non-ASCII message declared in a charset it does not know, is written
+  unchanged and `.success` says `barcodeIsRead: false`. A pass stored by an earlier version can hold
+  one. Its message and alt text are still held to their limits.
+- `JSONSerialization` drops one leading U+FEFF from a JSON string, so a string that begins with one
+  is written with one more. A JSON reader that keeps both sees the text with one U+FEFF too many.
+- The barcode is written both as `barcode` and as the only member of `barcodes`.
+- In `.strings` only NUL is written as `\U0000`; other control characters are written raw, and tab,
+  line feed, carriage return, quote and backslash escaped. Keys are in byte order.
+- An expiry has a fraction only when its milliseconds are not zero.
