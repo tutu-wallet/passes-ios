@@ -25,7 +25,7 @@ struct LaneBankIsolationTests {
                 return "REAL"
             }
         }
-        #expect(await awaitSignals(running, upTo: 1, seconds: 20) == 1, "the holder must be running")
+        #expect(await awaitSignals(running, upTo: 1) == 1, "the holder must be running")
         return { gate.signal() }
     }
 

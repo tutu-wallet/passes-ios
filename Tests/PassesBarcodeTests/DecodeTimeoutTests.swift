@@ -83,7 +83,7 @@ struct DecodeTimeoutTests {
         }
         // Asserted, not discarded: an unsaturated bank would never exercise the spill path. Every
         // hog, so the bank is settled rather than still minting spill threads under the probe.
-        let started = await awaitSignals(occupied, upTo: hogs, seconds: 20)
+        let started = await awaitSignals(occupied, upTo: hogs)
         #expect(started == hogs, "hogs that never started were refused, or the runner is saturated")
         defer { for _ in 0..<started { gate.signal() } }
 
