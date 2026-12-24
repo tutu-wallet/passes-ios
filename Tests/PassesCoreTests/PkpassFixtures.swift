@@ -107,9 +107,11 @@ enum ZipBuilder {
         for name in names {
             let nameBytes = [UInt8](name.utf8)
             out += [0x50, 0x4B, 0x01, 0x02]
-            out += u16(20) + u16(20) + u16(0) + u16(8) + u16(0) + u16(0) + u32(crc)
-            out += u32(payload.count) + u32(bytes.count) + u16(nameBytes.count)
-            out += u16(0) + u16(0) + u16(0) + u16(0) + u32(0) + u32(0)
+            for field in [20, 20, 0, 8, 0, 0] { out += u16(field) }
+            for field in [Int(crc), payload.count, bytes.count] { out += u32(field) }
+            out += u16(nameBytes.count)
+            for field in [0, 0, 0, 0] { out += u16(field) }
+            for field in [0, 0] { out += u32(field) }
             out += nameBytes
         }
         let centralSize = out.count - centralStart

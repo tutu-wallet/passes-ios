@@ -203,54 +203,61 @@ public enum Schema {
     /// populated file whose version row is absent OR unreadable now refuses to open
     /// (duplicate column name) where the old idempotent DDL silently re-stamped it —
     /// fail-closed, at the cost of no self-heal for that tampering-or-bug-only state.
-    public static let ddl: [String] =
-        ([
-            """
-            CREATE TABLE IF NOT EXISTS schema_meta (
-                key   TEXT PRIMARY KEY NOT NULL,
-                value BLOB NOT NULL
-            )
-            """,
-            """
-            CREATE TABLE IF NOT EXISTS passes (
-                id                    INTEGER PRIMARY KEY AUTOINCREMENT,
-                type                  TEXT    NOT NULL,
-                serial_number         TEXT    NOT NULL,
-                organization_name     TEXT    NOT NULL,
-                description           TEXT    NOT NULL,
-                expiration_epoch_ms   INTEGER,
-                voided                INTEGER NOT NULL DEFAULT 0,
-                signature_status_kind TEXT    NOT NULL,
-                pass_json             BLOB    NOT NULL,
-                created_at_epoch_ms   INTEGER NOT NULL,
-                updated_at_epoch_ms   INTEGER NOT NULL,
-                user_label            TEXT
-            )
-            """,
-            "CREATE INDEX IF NOT EXISTS idx_passes_type ON passes(type)",
-            "CREATE INDEX IF NOT EXISTS idx_passes_expiration ON passes(expiration_epoch_ms)",
-            """
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_passes_identity
-                ON passes(type, serial_number, organization_name)
-            """,
-            """
-            CREATE TABLE IF NOT EXISTS pass_images (
-                pass_id INTEGER NOT NULL REFERENCES passes(id) ON DELETE CASCADE,
-                role    TEXT    NOT NULL,
-                bytes   BLOB    NOT NULL,
-                PRIMARY KEY (pass_id, role)
-            )
-            """,
-            """
-            CREATE TABLE IF NOT EXISTS pass_locales (
-                pass_id      INTEGER NOT NULL REFERENCES passes(id) ON DELETE CASCADE,
-                locale_tag   TEXT    NOT NULL,
-                strings_json BLOB    NOT NULL,
-                PRIMARY KEY (pass_id, locale_tag)
-            )
-            """,
-        ] + v2DocumentTables + v4ScannableCardTables + v6PageRasterTables
-            + v7DocumentFormatColumns + v8BarcodeColumns + v9PassArchiveTable + v10PassLocalizedImageTable)
+    public static let ddl: [String] = {
+        // One typed list: chained with `+`, these take the compiler seconds to type-check.
+        let steps: [[String]] = [
+            passTables, v2DocumentTables, v4ScannableCardTables, v6PageRasterTables, v7DocumentFormatColumns,
+            v8BarcodeColumns, v9PassArchiveTable, v10PassLocalizedImageTable,
+        ]
+        return steps.flatMap { $0 }
+    }()
+
+    private static let passTables: [String] = [
+        """
+        CREATE TABLE IF NOT EXISTS schema_meta (
+            key   TEXT PRIMARY KEY NOT NULL,
+            value BLOB NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS passes (
+            id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+            type                  TEXT    NOT NULL,
+            serial_number         TEXT    NOT NULL,
+            organization_name     TEXT    NOT NULL,
+            description           TEXT    NOT NULL,
+            expiration_epoch_ms   INTEGER,
+            voided                INTEGER NOT NULL DEFAULT 0,
+            signature_status_kind TEXT    NOT NULL,
+            pass_json             BLOB    NOT NULL,
+            created_at_epoch_ms   INTEGER NOT NULL,
+            updated_at_epoch_ms   INTEGER NOT NULL,
+            user_label            TEXT
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_passes_type ON passes(type)",
+        "CREATE INDEX IF NOT EXISTS idx_passes_expiration ON passes(expiration_epoch_ms)",
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_passes_identity
+            ON passes(type, serial_number, organization_name)
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS pass_images (
+            pass_id INTEGER NOT NULL REFERENCES passes(id) ON DELETE CASCADE,
+            role    TEXT    NOT NULL,
+            bytes   BLOB    NOT NULL,
+            PRIMARY KEY (pass_id, role)
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS pass_locales (
+            pass_id      INTEGER NOT NULL REFERENCES passes(id) ON DELETE CASCADE,
+            locale_tag   TEXT    NOT NULL,
+            strings_json BLOB    NOT NULL,
+            PRIMARY KEY (pass_id, locale_tag)
+        )
+        """,
+    ]
 
     /// v4 -> v5 migration. Adds the nullable `user_label` column to `passes` for the
     /// user-supplied display-label override. Additive (existing rows get NULL); mirrored in
