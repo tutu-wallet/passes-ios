@@ -6,6 +6,8 @@ import PassesCore
 enum PassImage: Sendable {
     case decoded(CGImage)
     case refused(ImageDecodeRejection)
+
+    var isDecoded: Bool { if case .decoded = self { true } else { false } }
 }
 
 /// Source pixel count above which an image is refused from its header: the parser's default cap.

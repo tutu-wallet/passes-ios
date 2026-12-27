@@ -174,29 +174,55 @@ private struct StripPrimary: View {
 
     var body: some View {
         let height = FaceSlot.stripHeight(face.pass.type)
-        Group {
-            if let first {
-                DisplayFieldCell(field: first, face: face)
-                    .padding(.horizontal, FaceMetrics.padding)
-                    .padding(.vertical, FaceMetrics.stripTextInset)
-                    .frame(maxWidth: .infinity, minHeight: height, alignment: .bottomLeading)
-            } else {
-                Color.clear.frame(height: height)
-            }
+        let bounds = FaceSlot.bounds(FaceSlot.stripWidth, height, scale: face.scale)
+        let hasText = first.map { $0.label != nil || !$0.value.isBlank } ?? false
+        LoadedPassImage(bytes: strip, bounds: bounds, cache: face.cache, telemetry: face.telemetry) { image in
+            // A washed face's text over a picture is white; with no picture it is on the ground, in the ink.
+            let whiteText = face.colors.washed && hasText && image?.isDecoded == true
+            cell(height)
+                .overlay(alignment: .top) {
+                    if whiteText {
+                        // Recolours what the cell draws inside the slot, and nothing below it.
+                        Color.white.frame(height: height).blendMode(.sourceAtop).allowsHitTesting(false)
+                    }
+                }
+                .compositingGroup()
+                // A least height reads as flexible to a column, which would then give the field less than it takes.
+                .fixedSize(horizontal: false, vertical: true)
+                // Behind the text and no taller than the slot, so no text can make the picture larger.
+                .background(alignment: .top) { picture(image, height, capped: whiteText) }
         }
-        // A least height reads as flexible to a column, which would then give the field less than its text takes.
-        .fixedSize(horizontal: false, vertical: true)
-        // Behind the text and no taller than the slot, so no text can make the picture larger.
-        .background(alignment: .top) { picture(height) }
         .padding(.horizontal, -FaceMetrics.padding)
     }
 
-    private func picture(_ height: CGFloat) -> some View {
-        let bounds = FaceSlot.bounds(FaceSlot.stripWidth, height, scale: face.scale)
-        return LoadedPassImage(bytes: strip, bounds: bounds, cache: face.cache, telemetry: face.telemetry) { image in
-            FacePicture(image: image, fill: true, washed: face.colors.washed).frame(height: height)
+    @ViewBuilder private func cell(_ height: CGFloat) -> some View {
+        if let first {
+            DisplayFieldCell(field: first, face: face)
+                .padding(.horizontal, FaceMetrics.padding)
+                .padding(.vertical, FaceMetrics.stripTextInset)
+                .frame(maxWidth: .infinity, minHeight: height, alignment: .bottomLeading)
+        } else {
+            Color.clear.frame(height: height)
         }
     }
+
+    @ViewBuilder private func picture(_ image: PassImage?, _ height: CGFloat, capped: Bool) -> some View {
+        let picture = FacePicture(image: image, fill: true, washed: face.colors.washed).frame(height: height)
+        if capped {
+            // No pixel lighter than white text reads on; darker ones, and a dark strip, are left as they are.
+            picture
+                .background { face.colors.ground }
+                .overlay { Color.washedStripCap.blendMode(.darken).allowsHitTesting(false) }
+                .compositingGroup()
+        } else {
+            picture
+        }
+    }
+}
+
+extension Color {
+    /// The lightest grey that white reads on at 4.5 to 1.
+    fileprivate static let washedStripCap = Color(.sRGB, white: 118.0 / 255)
 }
 
 enum FaceMetrics {
