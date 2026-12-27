@@ -41,6 +41,6 @@ Such a symbol counts as drawable when a pass offers several barcodes, so it wins
 
 Accepted risk: a reader without ECI support may refuse the symbol or read other text.
 
-`PassBarcodeCharsetTests` and `EciSymbolTests` round-trip the drawn cases through Vision, and the first shows the refused writings reading back wrong. One fixed module pattern per format, checked against ZXing 3.5.4, also runs where Vision reads no code.
+`PassBarcodeCharsetTests` and `EciSymbolTests` round-trip short messages through Vision, and the first shows the refused writings reading back wrong. Long ones are read back from the descriptor's words, since which of them Vision reads differs from machine to machine. One fixed module pattern per format, checked against ZXing 3.5.4, also runs where Vision reads no code.
 
 Android source: `passes-android-main/passes-ui/src/main/kotlin/is/walt/passes/ui/ScannableCardView.kt`.
