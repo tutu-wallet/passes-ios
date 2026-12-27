@@ -260,7 +260,7 @@ func pixels(_ view: some View, width: CGFloat = 390) throws -> FaceShot {
 func face(
     _ face: FacePass, badge: Bool = false, userLabel: String? = nil, expiredShown: Bool = true,
     cached: Bool = true, displayFace: DisplayFace? = nil, size: DynamicTypeSize = .large,
-    direction: LayoutDirection = .leftToRight, width: CGFloat = 390
+    direction: LayoutDirection = .leftToRight, width: CGFloat = 390, theme: PassesSemantics = faceTheme
 ) throws -> FaceShot {
     let pass = face.pass
     let view = PassFront(
@@ -268,7 +268,7 @@ func face(
         nowEpochMillis: 1_800_000_000_000, showSignatureBadge: badge, showExpiredOverlay: expiredShown,
         imageCache: cached ? decodedCache(face.images, type: face.type) : nil)
     return try pixels(
-        view.passesTheme(faceTheme, displayFace: displayFace)
+        view.passesTheme(theme, displayFace: displayFace)
             .environment(\.dynamicTypeSize, size)
             .environment(\.layoutDirection, direction)
             .environment(\.timeZone, TimeZone(secondsFromGMT: 0) ?? .current),

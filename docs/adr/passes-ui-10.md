@@ -20,6 +20,7 @@
 - **A route's two ends** keep one size. While both fit beside the line, each takes its own width; only then, or when they wrap, is each held to half. Their labels have a row of their own.
 - **Display sizes** are the system's large title, title and second title, with 44 points ahead of them on a route of two ends. The lone primary of a boarding pass starts at large title.
 - **The route's pictogram** is a system symbol.
+- **A washed strip's field is white.** Over a decoded strip the first primary field and its label are white, and no pixel of the slot is lighter than `#767676`, on which white reads at 4.5 to 1: a lighter pixel is held to that grey, a darker one is left as it is, and a transparent one shows the wash's ground, held the same way. A light strip so loses its detail. With no picture, and for what of a long value runs on under the slot, the text stays in the wash's ink. Android draws the whole field in the wash ink on the strip's own greys.
 - **A washed face's colour glyphs** are drawn through the ink by masking it with the glyph's darkness, as Android's filter does.
 - **Shape.** The face is clipped to its rounded rectangle and takes taps only there.
 - **A smaller height from the host** cuts the face below, as on Android: the face is laid out at its own height, so a height offer cuts no line out of a value. A view under the face that takes all the height it is offered, a scroll view or a colour in the same column, counts as such a bound.
@@ -27,7 +28,7 @@
 
 ## As on Android
 
-The header keeps the room of two title lines at the smaller sizes, so that no `logoText` moves the badge. A washed face draws the first primary field over a strip in the wash ink on the strip's own greys, so over a dark strip a dark ink is hard to read; the label stands on the flat ground. A pass that states no background colour is drawn on the system's opaque surface, so that nothing of the host shows through it.
+The header keeps the room of two title lines at the smaller sizes, so that no `logoText` moves the badge. A pass that states no background colour is drawn on the system's opaque surface, so that nothing of the host shows through it.
 
 ## No tallest height
 

@@ -174,29 +174,82 @@ private struct StripPrimary: View {
 
     var body: some View {
         let height = FaceSlot.stripHeight(face.pass.type)
-        Group {
-            if let first {
-                DisplayFieldCell(field: first, face: face)
-                    .padding(.horizontal, FaceMetrics.padding)
-                    .padding(.vertical, FaceMetrics.stripTextInset)
-                    .frame(maxWidth: .infinity, minHeight: height, alignment: .bottomLeading)
-            } else {
-                Color.clear.frame(height: height)
-            }
+        let bounds = FaceSlot.bounds(FaceSlot.stripWidth, height, scale: face.scale)
+        LoadedPassImage(bytes: strip, bounds: bounds, cache: face.cache, telemetry: face.telemetry) { image in
+            // A washed face's field over a picture is white; with no picture it is on the ground, in the ink.
+            let whiteText = face.colors.washed && first != nil && image?.isDecoded == true
+            field(height, whiteAbove: whiteText)
+                // A least height reads as flexible to a column, which would then give the field less than it takes.
+                .fixedSize(horizontal: false, vertical: true)
+                // Behind the text and no taller than the slot, so no text can make the picture larger.
+                .background(alignment: .top) { picture(image, height, capped: whiteText) }
         }
-        // A least height reads as flexible to a column, which would then give the field less than its text takes.
-        .fixedSize(horizontal: false, vertical: true)
-        // Behind the text and no taller than the slot, so no text can make the picture larger.
-        .background(alignment: .top) { picture(height) }
         .padding(.horizontal, -FaceMetrics.padding)
     }
 
-    private func picture(_ height: CGFloat) -> some View {
-        let bounds = FaceSlot.bounds(FaceSlot.stripWidth, height, scale: face.scale)
-        return LoadedPassImage(bytes: strip, bounds: bounds, cache: face.cache, telemetry: face.telemetry) { image in
-            FacePicture(image: image, fill: true, washed: face.colors.washed).frame(height: height)
+    /// With `whiteAbove`, the field is white down to `height` and in the face's ink below it.
+    @ViewBuilder private func field(_ height: CGFloat, whiteAbove: Bool) -> some View {
+        if face.colors.washed {
+            cell(face, height)
+                .mask(alignment: .top) {
+                    VStack(spacing: 0) {
+                        Color.black.opacity(whiteAbove ? 0 : 1).frame(height: height)
+                        Color.black
+                    }
+                }
+                .overlay(alignment: .top) {
+                    if whiteAbove {
+                        cell(face.overStrip, height)
+                            .mask(alignment: .top) { Color.black.frame(height: height) }
+                            .accessibilityHidden(true)
+                    }
+                }
+        } else {
+            cell(face, height)
         }
     }
+
+    @ViewBuilder private func cell(_ face: FaceContext, _ height: CGFloat) -> some View {
+        if let first {
+            DisplayFieldCell(field: first, face: face)
+                .padding(.horizontal, FaceMetrics.padding)
+                .padding(.vertical, FaceMetrics.stripTextInset)
+                .frame(maxWidth: .infinity, minHeight: height, alignment: .bottomLeading)
+        } else {
+            Color.clear.frame(height: height)
+        }
+    }
+
+    @ViewBuilder private func picture(_ image: PassImage?, _ height: CGFloat, capped: Bool) -> some View {
+        let picture = FacePicture(image: image, fill: true, washed: face.colors.washed).frame(height: height)
+        if capped {
+            // No pixel lighter than white text reads on; darker ones, and a dark strip, are left as they are.
+            ZStack {
+                face.colors.ground
+                picture
+            }
+            .frame(height: height)
+            .overlay { Color.washedStripCap.blendMode(.darken) }
+            .compositingGroup()
+        } else {
+            picture
+        }
+    }
+}
+
+extension FaceContext {
+    /// The same face with every text white, for what stands on a washed strip.
+    fileprivate var overStrip: FaceContext {
+        var copy = self
+        copy.colors = FaceColors(
+            ground: colors.ground, ink: .white, label: .white, washInk: ArgbColor(argb: 0xFFFF_FFFF))
+        return copy
+    }
+}
+
+extension Color {
+    /// The lightest grey that white reads on at 4.5 to 1.
+    fileprivate static let washedStripCap = Color(.sRGB, white: 118.0 / 255)
 }
 
 enum FaceMetrics {
