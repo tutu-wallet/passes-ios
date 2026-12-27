@@ -1,5 +1,5 @@
 {
-  "originHash" : "c2672487b4c41f860be4b8190ec33f221fa841b7460f457debe0d4fbdb0fc757",
+  "originHash" : "2c4dbb1bbd01cc5268c55a48630de5425e2b50691385ae816377d0468d4225a9",
   "pins" : [
     {
       "identity" : "grdb.swift",
@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-certificates.git",
       "state" : {
-        "revision" : "84f03fafeca28c19f5fc4b528df3d22ce8896bd7",
-        "version" : "1.21.1"
+        "revision" : "a102c24bf341dccda049ee9123036bd6331c30c4",
+        "version" : "1.23.1"
       }
     },
     {

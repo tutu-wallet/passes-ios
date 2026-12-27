@@ -124,6 +124,7 @@ let package = Package(
                 // mirroring swift-certificates' own CMSTests. Key generation and CMS signing live in
                 // SignatureTestSupport.swift here, never in the shipped kernel.
                 .product(name: "X509", package: "swift-certificates"),
+                .product(name: "_CryptoExtras", package: "swift-crypto"),
             ],
             path: "Tests/PassesCoreTests",
             resources: [
