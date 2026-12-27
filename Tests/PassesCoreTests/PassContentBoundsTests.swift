@@ -151,7 +151,7 @@ struct PassContentBoundsTests {
     @Test func withNoneDrawableTheFirstAllowedBarcodeIsKept() throws {
         let json = barcodes(
             [("PKBarcodeFormatQR", "née", "Shift_JIS"), ("PKBarcodeFormatCode128", "née", "latin1")],
-            legacy: ("PKBarcodeFormatAztec", "née", "utf-8"))
+            legacy: ("PKBarcodeFormatAztec", "née", "utf-16"))
         #expect(try parseOk(json).barcode?.format == .code128)
     }
 

@@ -59,17 +59,23 @@ public struct BarcodeView: View {
 internal enum BarcodeRenderer {
 
     static func cgImage(barcode: Barcode) -> CGImage? {
-        guard let data = PassBarcodeBytes.bytes(for: barcode) else { return nil }
-        let format = barcode.format
-        let filter = ciFilter(for: format)
-        filter?.setValue(data, forKey: "inputMessage")
-        if format == .qr {
-            filter?.setValue("M", forKey: "inputCorrectionLevel")
+        let filter: CIFilter?
+        if let data = PassBarcodeBytes.bytes(for: barcode) {
+            filter = ciFilter(for: barcode.format)
+            filter?.setValue(data, forKey: "inputMessage")
+            if barcode.format == .qr {
+                filter?.setValue("M", forKey: "inputCorrectionLevel")
+            }
+        } else if let symbol = PassBarcodeBytes.headedSymbol(for: barcode) {
+            filter = CIFilter(name: "CIBarcodeGenerator")
+            filter?.setValue(symbol, forKey: "inputBarcodeDescriptor")
+        } else {
+            return nil
         }
         guard let ciImage = filter?.outputImage else { return nil }
         let context = CIContext()
         return context.createCGImage(ciImage, from: ciImage.extent)
-            .flatMap { addingQuietZone(to: $0, format: format.symbology) }
+            .flatMap { addingQuietZone(to: $0, format: barcode.format.symbology) }
     }
 
     static func cgImage(payload: String, format: ScannableFormat) -> CGImage? {
