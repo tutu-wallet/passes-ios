@@ -256,7 +256,8 @@ private struct DocumentPage: View {
     @State private var viewModel = PDFThumbnailViewModel()
 
     var body: some View {
-        content
+        // A root that stays, as on the full-screen page.
+        ZStack { content }
             .onAppear {
                 viewModel.start(
                     document: document,

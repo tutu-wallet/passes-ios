@@ -61,7 +61,9 @@ struct ZoomableContent<Content: View>: View {
                     }
                     .onEnded { _ in
                         lastOffset = offset
-                    }
+                    },
+                // At 1x a drag is the pager's: even an idle DragGesture here blocks it.
+                including: scale > Self.minScale ? .all : .subviews
             )
             .onTapGesture(count: 2) {
                 withAnimation {

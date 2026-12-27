@@ -228,7 +228,8 @@ private struct FullScreenPage: View {
     @State private var viewModel = PDFThumbnailViewModel()
 
     var body: some View {
-        content
+        // A root that stays: a page that swaps its root view while loading stops the pager mid-swipe.
+        ZStack { content }
             .onAppear {
                 viewModel.start(
                     document: document,
