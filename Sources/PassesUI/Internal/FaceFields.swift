@@ -5,7 +5,7 @@ import SwiftUI
 /// What every part of one face draws with.
 struct FaceContext {
     let pass: Pass
-    var colors: FaceColors
+    let colors: FaceColors
     let locale: PassLocale
     let strings: LocalizedStrings
     let texts: FaceTexts

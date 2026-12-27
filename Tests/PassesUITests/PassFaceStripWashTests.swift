@@ -61,7 +61,8 @@ import Testing
 
     @Test(arguments: Strip.allCases, [false, true])
     func theTitleIsWhiteAndReadableOverAnyStrip(strip: Strip, voided: Bool) throws {
-        let bare = try face(Self.pass(strip.image, value: "", label: nil, voided: voided))
+        // A braille blank: text that caps the strip and draws nothing.
+        let bare = try face(Self.pass(strip.image, value: "\u{2800}", label: nil, voided: voided))
         let rows = try slot(bare)
         #expect(rows.count == 144)
         #expect(count(bare, rows) { !readsOnWhite($0) } == 0)
@@ -82,6 +83,40 @@ import Testing
         rows.reduce(0) { total, y in
             total + (1..<(titled.width - 1)).count { by(Int(titled[$0, y].green) - Int(bare[$0, y].green)) }
         }
+    }
+
+    @Test func aFieldThatDrawsNoTextLeavesTheStripAsItWas() throws {
+        let shot = try face(Self.pass(solidPng(0xF0F0F0, 375, 144), value: "  ", label: nil))
+        #expect(shot[shot.width - 20, try slot(shot).lowerBound + 20] == FaceShot.Color(0xF0F0F0))
+    }
+
+    @Test(arguments: [LayoutDirection.leftToRight, .rightToLeft], [DynamicTypeSize.large, .accessibility3])
+    func theRecolouredTextMarksWhatTheInkMarked(direction: LayoutDirection, size: DynamicTypeSize) throws {
+        let value = Array(repeating: "Central", count: 6).joined(separator: "\n")
+        let grey: UInt32 = 0x404040
+        let content = Self.pass(solidPng(grey, 375, 98), value: value, type: .eventTicket)
+        let drawn = try face(content, size: size, direction: direction)
+        let plain = try face(content, cached: false, size: size, direction: direction)
+        try #require(drawn.height == plain.height)
+        let slotRows = try slot(drawn)
+        try #require(slotRows.count == 98)
+        // How much of each pixel the text covers, from what it stands on and what it is drawn in.
+        let coverage = { (pixel: FaceShot.Color, on: UInt32, text: UInt32) in
+            (Double(pixel.green) - Double(on & 0xFF)) / (Double(text & 0xFF) - Double(on & 0xFF))
+        }
+        var (marked, misplaced, inkLeft) = (0, 0, 0)
+        for y in slotRows.lowerBound..<(drawn.height - 18) {
+            let inside = slotRows.contains(y)
+            for x in 1..<(drawn.width - 1) {
+                let ink = coverage(plain[x, y], WashColor.ground, WashColor.ink)
+                let shown = coverage(
+                    drawn[x, y], inside ? grey : WashColor.ground, inside ? 0xFFFFFF : WashColor.ink)
+                if ink > 0.7 { marked += 1 }
+                if (ink > 0.7 && shown < 0.3) || (shown > 0.7 && ink < 0.3) { misplaced += 1 }
+                if inside && Int(drawn[x, y].green) < Int(grey & 0xFF) - 2 { inkLeft += 1 }
+            }
+        }
+        #expect(marked > 200 && misplaced == 0 && inkLeft == 0, "\(marked) \(misplaced) \(inkLeft)")
     }
 
     @Test(arguments: [UInt32(0x404040), 0x757575])

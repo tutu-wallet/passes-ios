@@ -175,10 +175,18 @@ private struct StripPrimary: View {
     var body: some View {
         let height = FaceSlot.stripHeight(face.pass.type)
         let bounds = FaceSlot.bounds(FaceSlot.stripWidth, height, scale: face.scale)
+        let hasText = first.map { $0.label != nil || !$0.value.isBlank } ?? false
         LoadedPassImage(bytes: strip, bounds: bounds, cache: face.cache, telemetry: face.telemetry) { image in
-            // A washed face's field over a picture is white; with no picture it is on the ground, in the ink.
-            let whiteText = face.colors.washed && first != nil && image?.isDecoded == true
-            field(height, whiteAbove: whiteText)
+            // A washed face's text over a picture is white; with no picture it is on the ground, in the ink.
+            let whiteText = face.colors.washed && hasText && image?.isDecoded == true
+            cell(height)
+                .overlay(alignment: .top) {
+                    if whiteText {
+                        // Recolours what the cell draws inside the slot, and nothing below it.
+                        Color.white.frame(height: height).blendMode(.sourceAtop).allowsHitTesting(false)
+                    }
+                }
+                .compositingGroup()
                 // A least height reads as flexible to a column, which would then give the field less than it takes.
                 .fixedSize(horizontal: false, vertical: true)
                 // Behind the text and no taller than the slot, so no text can make the picture larger.
@@ -187,29 +195,7 @@ private struct StripPrimary: View {
         .padding(.horizontal, -FaceMetrics.padding)
     }
 
-    /// With `whiteAbove`, the field is white down to `height` and in the face's ink below it.
-    @ViewBuilder private func field(_ height: CGFloat, whiteAbove: Bool) -> some View {
-        if face.colors.washed {
-            cell(face, height)
-                .mask(alignment: .top) {
-                    VStack(spacing: 0) {
-                        Color.black.opacity(whiteAbove ? 0 : 1).frame(height: height)
-                        Color.black
-                    }
-                }
-                .overlay(alignment: .top) {
-                    if whiteAbove {
-                        cell(face.overStrip, height)
-                            .mask(alignment: .top) { Color.black.frame(height: height) }
-                            .accessibilityHidden(true)
-                    }
-                }
-        } else {
-            cell(face, height)
-        }
-    }
-
-    @ViewBuilder private func cell(_ face: FaceContext, _ height: CGFloat) -> some View {
+    @ViewBuilder private func cell(_ height: CGFloat) -> some View {
         if let first {
             DisplayFieldCell(field: first, face: face)
                 .padding(.horizontal, FaceMetrics.padding)
@@ -224,26 +210,13 @@ private struct StripPrimary: View {
         let picture = FacePicture(image: image, fill: true, washed: face.colors.washed).frame(height: height)
         if capped {
             // No pixel lighter than white text reads on; darker ones, and a dark strip, are left as they are.
-            ZStack {
-                face.colors.ground
-                picture
-            }
-            .frame(height: height)
-            .overlay { Color.washedStripCap.blendMode(.darken) }
-            .compositingGroup()
+            picture
+                .background { face.colors.ground }
+                .overlay { Color.washedStripCap.blendMode(.darken).allowsHitTesting(false) }
+                .compositingGroup()
         } else {
             picture
         }
-    }
-}
-
-extension FaceContext {
-    /// The same face with every text white, for what stands on a washed strip.
-    fileprivate var overStrip: FaceContext {
-        var copy = self
-        copy.colors = FaceColors(
-            ground: colors.ground, ink: .white, label: .white, washInk: ArgbColor(argb: 0xFFFF_FFFF))
-        return copy
     }
 }
 

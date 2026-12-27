@@ -188,7 +188,9 @@ Implementations of the public protocols in this package MUST uphold:
   image under them is the background of an event ticket with no strip, which lies under the whole
   face; the code's panel is opaque over it. An expired or
   voided pass is washed: the host's wash pair in place of the pass's colours, images without their
-  colours, no background, and a dated label on a row of its own above the header. Which images draw
+  colours, no background, and a dated label on a row of its own above the header. The one
+  exception to the pair is a field over a strip, which is white on the strip held to `#767676` or
+  darker (`passes-ui-10`). Which images draw
   never depends on signature status. Issuer artwork and text can still depict a badge, a chip, a
   seal or a code elsewhere on the face; what bounds that is where the real ones sit, and the status
   in words off the face. The signed name's line wears the issuer's colours, so a file can make it
