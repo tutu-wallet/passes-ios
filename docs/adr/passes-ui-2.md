@@ -35,9 +35,11 @@ ISO-8859-1 is QR's default, so those bytes need no header, and they are the ones
 
 ### Aztec and PDF417 declared UTF-8 carry an ECI header (ruled 2026-12-27)
 
-Without a header readers take these symbols' bytes for ISO-8859-1, and the CoreImage generators write none. For a non-ASCII message declared UTF-8, `EciSymbols` builds the codewords itself, announcing the bytes by ECI assignment 26, as passes-android does, and `CIBarcodeGenerator` draws them from a `CIAztecCodeDescriptor` or `CIPDF417CodeDescriptor`. The pins stay (Aztec 33%, PDF417 level 3), as do the quiet zones and PDF417's shape of 2.7 to 3.5 to 1. The encoder compacts bytes only, so it holds at most 1,869 bytes of UTF-8 in Aztec (less where runs need stuffed bits) and 1,084 in PDF417; a longer message draws no code. Every other case still goes to the format's own generator.
+Without a header readers take these symbols' bytes for ISO-8859-1, and the CoreImage generators write none. For a non-ASCII message declared UTF-8, `EciSymbols` builds the codewords itself, announcing the bytes by ECI assignment 26, as passes-android does, and `CIBarcodeGenerator` draws them from a `CIAztecCodeDescriptor` or `CIPDF417CodeDescriptor`. The header path uses `BarcodeEncoder`'s levels (Aztec 33%, PDF417 level 3), and keeps the quiet zones and PDF417's shape of 2.7 to 3.5 to 1. The encoder compacts bytes only, so it holds at most 1,869 bytes of UTF-8 in Aztec (less where runs need stuffed bits) and 1,084 in PDF417; a longer message draws no code. Every other case still goes to the format's own generator.
 
-Accepted risk: a reader without ECI support may refuse the symbol.
+Such a symbol counts as drawable when a pass offers several barcodes, so it wins over a later QR.
+
+Accepted risk: a reader without ECI support may refuse the symbol or read other text.
 
 `PassBarcodeCharsetTests` and `EciSymbolTests` round-trip the drawn cases through Vision, and the first shows the refused writings reading back wrong. One fixed module pattern per format, checked against ZXing 3.5.4, also runs where Vision reads no code.
 

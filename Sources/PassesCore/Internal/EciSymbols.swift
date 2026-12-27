@@ -11,12 +11,11 @@ enum EciSymbols {
 
     /// The most bytes a 32-layer symbol holds beside its headers and 33% error correction.
     private static let aztecMaxBytes = 1869
-    private static let aztecCorrectionPercent = 33
 
     static func aztec(_ message: String) -> CIAztecCodeDescriptor? {
         guard let bytes = bytes(of: message, atMost: aztecMaxBytes) else { return nil }
         let bits = aztecBits(bytes)
-        let correctionBits = bits.count * aztecCorrectionPercent / 100 + 11
+        let correctionBits = bits.count * BarcodeEncoder.Pin.aztecCorrectionPercent / 100 + 11
         // Compact symbols of 1 to 4 layers, then full ones from 4.
         for (isCompact, layers) in (1...4).map({ (true, $0) }) + (4...32).map({ (false, $0) }) {
             let capacity = ((isCompact ? 88 : 112) + 16 * layers) * layers
@@ -25,8 +24,6 @@ enum EciSymbols {
             // Stuffing only adds bits, so a symbol too small without it is not tried.
             if bits.count > room { continue }
             let words = stuffedWords(bits, wordSize: wordSize)
-            // A compact symbol's mode message counts at most 64 words.
-            if isCompact && words.count > 64 { continue }
             if words.count * wordSize > room { continue }
             return CIAztecCodeDescriptor(
                 payload: packed(words, wordSize: wordSize), isCompact: isCompact, layerCount: layers,
@@ -100,8 +97,8 @@ enum EciSymbols {
 
     /// The most bytes whose codewords fit the largest symbol of the shape below.
     private static let pdfMaxBytes = 1084
-    /// Error correction level 3.
-    private static let pdfCorrectionWords = 16
+    /// Level n has 2^(n+1) correction words.
+    private static let pdfCorrectionWords = 2 << BarcodeEncoder.Pin.pdf417CorrectionLevel
 
     static func pdf417(_ message: String) -> CIPDF417CodeDescriptor? {
         guard let bytes = bytes(of: message, atMost: pdfMaxBytes) else { return nil }

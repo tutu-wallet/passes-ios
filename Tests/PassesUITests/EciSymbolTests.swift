@@ -38,20 +38,62 @@ struct EciSymbolTests {
         #expect(!fits(message(bytes: 4_000_000), format))
     }
 
-    @Test(arguments: [BarcodeFormat.aztec, .pdf417])
-    @MainActor func everyLengthUpToTheLongestIsDrawnOrNot(format: BarcodeFormat) {
-        var refused = false
-        for count in 2...1900 {
-            let drawn = fits(message(bytes: count), format)
-            // Once too long, always too long.
-            #expect(!(refused && drawn))
-            refused = refused || !drawn
-            // The generator takes the symbol at lengths all over the range.
-            if drawn && count % 41 == 0 {
+    @Test(arguments: [(BarcodeFormat.aztec, 1869), (.pdf417, 1084)])
+    func lengthsUpToTheLongestAreDrawn(format: BarcodeFormat, longest: Int) {
+        // Every length at both ends and where the short binary shift of 31 bytes ends, then steps.
+        let lengths = Set(2...80).union(stride(from: 81, to: longest, by: 17)).union(longest - 40...longest)
+        for count in lengths.sorted() {
+            #expect(fits(message(bytes: count), format), "\(count) bytes")
+            if count % 41 == 0 {
                 #expect(BarcodeRenderer.cgImage(barcode: barcode(message(bytes: count), format)) != nil)
             }
         }
-        #expect(refused)
+        for count in longest + 1...longest + 40 {
+            #expect(!fits(message(bytes: count), format), "\(count) bytes")
+        }
+    }
+
+    /// DEL and an emoji give eleven ones in a row and NULs a run of zeros, so words of every size need
+    /// stuffed bits. The data words are read back here, since Vision misses some symbols of long runs.
+    @Test func stuffedAztecWordsHoldTheMessage() throws {
+        var wordSizes: Set<Int> = []
+        var stuffedOnes = 0
+        var stuffedZeros = 0
+        for (prefix, repeats) in [("", 1), ("a", 9), ("é", 40), ("ab", 120)] {
+            let text = prefix + String(repeating: "\u{7F}\u{1F600}\0\0\0", count: repeats)
+            let symbol = try #require(
+                PassBarcodeBytes.headedSymbol(for: barcode(text, .aztec)) as? CIAztecCodeDescriptor)
+            let layers = symbol.layerCount
+            let wordSize = layers <= 2 ? 6 : layers <= 8 ? 8 : layers <= 22 ? 10 : 12
+            wordSizes.insert(wordSize)
+            let payload = [UInt8](symbol.errorCorrectedPayload)
+            var bits: [Int] = []
+            for index in 0..<symbol.dataCodewordCount {
+                var word = 0
+                for bit in index * wordSize..<(index + 1) * wordSize {
+                    word = word << 1 | Int(payload[bit / 8] >> (7 - bit % 8) & 1)
+                }
+                // A word of one bit repeated and then the other holds one bit less.
+                let isStuffed = word == 1 || word == (1 << wordSize) - 2
+                if word == 1 { stuffedZeros += 1 }
+                if word == (1 << wordSize) - 2 { stuffedOnes += 1 }
+                for shift in stride(from: wordSize - 1, through: isStuffed ? 1 : 0, by: -1) {
+                    bits.append(word >> shift & 1)
+                }
+            }
+            let count = text.utf8.count
+            // The ECI flag is 21 bits, the binary shift's own header 10 or 21.
+            let start = 21 + (count <= 31 ? 10 : 21)
+            let unstuffed = (start + 8 * count + wordSize - 1) / wordSize
+            #expect(symbol.dataCodewordCount > unstuffed, "\(count) bytes")
+            try #require(bits.count >= start + 8 * count)
+            let read = (0..<count).map { byte in
+                UInt8(bits[start + 8 * byte..<start + 8 * byte + 8].reduce(0) { $0 << 1 | $1 })
+            }
+            #expect(read == Array(text.utf8), "\(count) bytes")
+        }
+        #expect(wordSizes == [6, 8, 10, 12], "\(wordSizes)")
+        #expect(stuffedOnes > 0 && stuffedZeros > 0, "\(stuffedOnes) \(stuffedZeros)")
     }
 
     /// Fixed patterns, read back as "Sørensen" with its header by ZXing 3.5.4. They hold where Vision
