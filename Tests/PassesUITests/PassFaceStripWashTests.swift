@@ -69,15 +69,18 @@ import Testing
             let titled = try face(Self.pass(strip.image, value: value, label: label, voided: voided))
             let drawn = try slot(titled)
             try #require(drawn == rows)
-            #expect(count(titled, rows, where: isWhite) > 10, "\(value)\(label ?? "")")
-            #expect(darkened(titled, from: bare, rows) == 0, "\(value)\(label ?? "")")
+            // Thin small type has hardly a pixel of its full colour, so its light is what is counted.
+            #expect(changed(titled, from: bare, rows) { $0 > 60 } > 20, "\(value)\(label ?? "")")
+            #expect(changed(titled, from: bare, rows) { $0 < -2 } == 0, "\(value)\(label ?? "")")
         }
     }
 
-    /// How many pixels of `rows` the text made darker, which a white text never does.
-    private func darkened(_ titled: FaceShot, from bare: FaceShot, _ rows: ClosedRange<Int>) -> Int {
+    /// How many pixels of `rows` the text made lighter or darker by what `by` takes; a white text darkens none.
+    private func changed(
+        _ titled: FaceShot, from bare: FaceShot, _ rows: ClosedRange<Int>, by: (Int) -> Bool
+    ) -> Int {
         rows.reduce(0) { total, y in
-            total + (0..<titled.width).count { Int(titled[$0, y].green) < Int(bare[$0, y].green) - 2 }
+            total + (1..<(titled.width - 1)).count { by(Int(titled[$0, y].green) - Int(bare[$0, y].green)) }
         }
     }
 
