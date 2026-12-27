@@ -267,7 +267,7 @@ private func sameValueShape(_ value: Any?, _ written: Any?) -> Bool {
 private func parseBarcode(_ root: [String: Any]) -> Barcode? {
     let nodes = (root[fieldBarcodes] as? [Any] ?? []) + [root[fieldBarcode]].compactMap { $0 }
     let kept = nodes.lazy.compactMap { ($0 as? [String: Any]).flatMap(parseBarcodeNode) }
-    return kept.first { PassBarcodeBytes.bytes(for: $0) != nil } ?? kept.first
+    return kept.first(where: PassBarcodeBytes.isDrawable) ?? kept.first
 }
 
 private func parseBarcodeNode(_ node: [String: Any]) -> Barcode? {

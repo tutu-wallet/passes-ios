@@ -1,7 +1,8 @@
+import CoreImage
 import Foundation
 
-/// The bytes a CoreImage generator is given for a pass barcode, or nil to draw no code: the declared
-/// charset's own, except where a symbol without an ECI header cannot carry them (ADR passes-ui-2).
+/// What draws a pass barcode in the declared charset (ADR passes-ui-2): `bytes` for the format's
+/// CoreImage generator, else `headedSymbol` for `CIBarcodeGenerator`, else no code.
 package enum PassBarcodeBytes {
     package static func bytes(for barcode: Barcode) -> Data? {
         let message = barcode.message
@@ -16,5 +17,22 @@ package enum PassBarcodeBytes {
             return message.data(using: .isoLatin1)
         default: return nil
         }
+    }
+
+    /// The Aztec or PDF417 symbol of a non-ASCII message declared UTF-8, whose ECI header says so.
+    package static func headedSymbol(for barcode: Barcode) -> CIBarcodeDescriptor? {
+        let message = barcode.message
+        guard !message.unicodeScalars.allSatisfy(\.isASCII),
+            BarcodeMessageEncoding.of(barcode.messageEncoding) == .utf8
+        else { return nil }
+        switch barcode.format {
+        case .aztec: return EciSymbols.aztec(message)
+        case .pdf417: return EciSymbols.pdf417(message)
+        case .qr, .code128: return nil
+        }
+    }
+
+    package static func isDrawable(_ barcode: Barcode) -> Bool {
+        bytes(for: barcode) != nil || headedSymbol(for: barcode) != nil
     }
 }

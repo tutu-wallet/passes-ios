@@ -27,12 +27,20 @@ A pkpass barcode declares its `messageEncoding`, and `PassBarcodeBytes` writes t
 | Message | QR | Aztec, PDF417 | Code128 |
 |---|---|---|---|
 | ASCII, any declared charset | drawn | drawn | drawn |
-| non-ASCII, declared UTF-8 | drawn as UTF-8 | none: read back as ISO-8859-1 | none |
+| non-ASCII, declared UTF-8 | drawn as UTF-8 | drawn as UTF-8 behind an ECI header | none |
 | non-ASCII, declared ISO-8859-1 | drawn as ISO-8859-1 | drawn as ISO-8859-1 | none: the generator takes ASCII |
 | non-ASCII, declared US-ASCII, UTF-16 or anything else | none | none | none |
 
 ISO-8859-1 is QR's default, so those bytes need no header, and they are the ones passes-android writes. A reader that guesses the charset instead, as Vision does, can still misread some accented text in such a QR. Writing UTF-8 there would suit that reader and hand every other one bytes the issuer did not declare.
 
-`PassBarcodeCharsetTests` round-trips the other drawn cases through Vision and shows the refused writings reading back wrong.
+### Aztec and PDF417 declared UTF-8 carry an ECI header (ruled 2026-12-27)
+
+Without a header readers take these symbols' bytes for ISO-8859-1, and the CoreImage generators write none. For a non-ASCII message declared UTF-8, `EciSymbols` builds the codewords itself, announcing the bytes by ECI assignment 26, as passes-android does, and `CIBarcodeGenerator` draws them from a `CIAztecCodeDescriptor` or `CIPDF417CodeDescriptor`. The header path uses `BarcodeEncoder`'s levels (Aztec 33%, PDF417 level 3), and keeps the quiet zones and PDF417's shape of 2.7 to 3.5 to 1. The encoder compacts bytes only, so it holds at most 1,869 bytes of UTF-8 in Aztec (less where runs need stuffed bits) and 1,084 in PDF417; a longer message draws no code. Every other case still goes to the format's own generator.
+
+Such a symbol counts as drawable when a pass offers several barcodes, so it wins over a later QR.
+
+Accepted risk: a reader without ECI support may refuse the symbol or read other text.
+
+`PassBarcodeCharsetTests` and `EciSymbolTests` round-trip short messages through Vision, and the first shows the refused writings reading back wrong. Long ones are read back from the descriptor's words, since which of them Vision reads differs from machine to machine. One fixed module pattern per format, checked against ZXing 3.5.4, also runs where Vision reads no code.
 
 Android source: `passes-android-main/passes-ui/src/main/kotlin/is/walt/passes/ui/ScannableCardView.kt`.

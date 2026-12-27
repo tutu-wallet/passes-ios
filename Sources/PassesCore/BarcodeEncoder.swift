@@ -145,7 +145,7 @@ public enum BarcodeEncoder {
     /// level and Android's pin; CoreImage's own default is 23). Compaction and sizing
     /// stay on CoreImage defaults — measured aspect 2.7-3.5:1 across the payload range.
     /// Changing a pin means re-deriving the caps.
-    private enum Pin {
+    enum Pin {
         static let pdf417CorrectionLevel = 3
         static let aztecCorrectionPercent = 33
     }

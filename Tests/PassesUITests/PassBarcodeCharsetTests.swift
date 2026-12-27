@@ -49,7 +49,14 @@ struct PassBarcodeCharsetTests {
                     == Self.latin1.data(using: .isoLatin1))
         }
         for format: BarcodeFormat in [.aztec, .pdf417] {
+            // The format's generator writes no header, so it is given nothing.
             #expect(PassBarcodeBytes.bytes(for: barcode(Self.latin1, "utf-8", format)) == nil)
+            #expect(PassBarcodeBytes.headedSymbol(for: barcode(Self.cjk, "UTF8", format)) != nil)
+            #expect(PassBarcodeBytes.headedSymbol(for: barcode(Self.latin1, "iso-8859-1", format)) == nil)
+            #expect(PassBarcodeBytes.headedSymbol(for: barcode("ABC-123", "utf-8", format)) == nil)
+        }
+        for format: BarcodeFormat in [.qr, .code128] {
+            #expect(PassBarcodeBytes.headedSymbol(for: barcode(Self.latin1, "utf-8", format)) == nil)
         }
         #expect(PassBarcodeBytes.bytes(for: barcode(Self.latin1, "utf-8", .code128)) == nil)
         #expect(PassBarcodeBytes.bytes(for: barcode(Self.latin1, "iso-8859-1", .code128)) == nil)
@@ -67,10 +74,12 @@ struct PassBarcodeCharsetTests {
         #expect(try readBack(barcode(Self.latin1, "utf-8", .qr)) == Self.latin1)
         for format: BarcodeFormat in [.aztec, .pdf417] {
             #expect(try readBack(barcode(Self.latin1, "iso-8859-1", format)) == Self.latin1)
+            #expect(try readBack(barcode(Self.latin1, "utf-8", format)) == Self.latin1)
+            #expect(try readBack(barcode(Self.cjk, "utf-8", format)) == Self.cjk)
         }
     }
 
-    /// Why the refusals stand: each of these, written anyway, reads back as other text.
+    /// Why the header and the refusals stand: written without them, each reads back as other text.
     @Test func refusedWritingsReadBackWrong() throws {
         for name in ["CIAztecCodeGenerator", "CIPDF417BarcodeGenerator"] {
             #expect(try #require(try readBack(name, Data(Self.latin1.utf8))) != Self.latin1)
