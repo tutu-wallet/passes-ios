@@ -16,4 +16,4 @@ The limits and their defaults are passes-android's, except for these.
 - The front draws 128 units of a label, 128 of a value, and eight fields to a row.
 - A repeated `.strings` key counts towards the entry and text limits each time.
 - Rows stored earlier are held to the default limits as they load, long text shortened.
-- A non-ASCII barcode declared UTF-8 draws no code in Aztec or PDF417 (`passes-ui-2`).
+- A non-ASCII barcode declared UTF-8 draws no Aztec code past 1,869 bytes and no PDF417 past 1,084 (`passes-ui-2`).

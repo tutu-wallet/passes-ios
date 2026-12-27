@@ -135,7 +135,9 @@ Implementations of the public protocols in this package MUST uphold:
 - **Barcode charsets.** An ASCII barcode message is drawn whatever charset is declared. A
   non-ASCII one declared other than UTF-8, ISO-8859-1, US-ASCII or UTF-16 is dropped at import
   and not drawn from a stored row. The code carries the declared charset's bytes, and none is
-  drawn where the symbol cannot hold them (`docs/adr/passes-ui-2.md`).
+  drawn where the symbol cannot hold them. A non-ASCII Aztec or PDF417 message declared UTF-8
+  is encoded by this package behind an ECI header, its length bounded before any of it is read
+  into the symbol (`docs/adr/passes-ui-2.md`).
 - **No content in logs.** Telemetry uses enum-only signatures; pass content
   and PII are never logged or sent to a network.
 - **What Apple-verified means.** The signature checks out and its certificate chains to a bundled
